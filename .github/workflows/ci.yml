@@ -24,6 +24,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # The merge queue (owner order: merge queues on every repository). The
+  # queue's required check CI Gate must report on the queue's merge commit.
+  merge_group:
+    types: [checks_requested]
   # Re-run by hand without an empty commit. The shared runner host is
   # occasionally saturated enough that a job is starved out with no output at
   # all, and this Gitea build exposes no rerun API (devops.md §5).

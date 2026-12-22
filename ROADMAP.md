@@ -26,6 +26,7 @@ No projected date.
 
 ## Next
 
+- **sbom** — signed CycloneDX SBOM per released artifact; licence check on every PR against `docs/licence-allowlist` (owner rulings 2121, 2122) — [#125](../../issues/125) — planned
 - [#30](http://git.example.internal/jeremyhahn/go-frostdkg/issues/30) idle participant streams shut down gracefully — blocked: reason in issue
 - [#6](http://git.example.internal/jeremyhahn/go-frostdkg/issues/6) builds on Go 1.27.0 — open
 - [#22](http://git.example.internal/jeremyhahn/go-frostdkg/issues/22) ciphersuite resolution delegated to go-frost suites — blocked: reason in issue

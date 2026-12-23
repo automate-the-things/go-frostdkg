@@ -1,207 +1,63 @@
-# Integration Tests
+# Integration tests
 
-This directory contains comprehensive end-to-end integration tests for go-frostdkg.
+| Path | Covers | Build tags |
+|------|--------|------------|
+| `integration_test.go` | DKG building blocks in `pkg/dkg` | None |
+| [`api/`](api/README.md) | Setup, connect and join on the in-memory, gRPC, HTTP, QUIC and Unix transports | `integration` |
+| [`libp2p/`](libp2p) | The same steps on libp2p | `integration` |
+| [`pkcs11/`](pkcs11/README.md) | Scaffold for PKCS#11 tests; most tests skip | `integration` and `pkcs11` |
 
-## Overview
+No network transport completes a DKG. The network transport tests require `RunDKG` to fail with `transport.ErrDKGNotImplemented`. The full DKG, with encryption and CertEq, is tested in `pkg/dkg`, not here.
 
-Integration tests run in Docker containers and perform complete E2E testing with real services, never modifying the host OS. These tests validate:
+## Tests in `integration_test.go`
 
-1. **FROST-DKG Protocol**: Full distributed key generation with all 5 compatible ciphersuites
-   - FROST-ED25519-SHA512-v1
-   - FROST-secp256k1-SHA256-v1
-   - FROST-P256-SHA256-v1
-   - FROST-ED25519-SHA512-v1
-   - FROST-RISTRETTO255-SHA512-v1
-   - FROST-ED448-SHAKE256-v1
+| Test | Ciphersuites | Threshold and participants |
+|------|--------------|----------------------------|
+| `TestFROSTDKGIntegration` | All four | 2-of-3, 3-of-5, 4-of-7 |
+| `TestSimplPedPoP` | All four | 3-of-5 |
+| `TestVSSBasicOperations` | All four | 3-of-5 |
+| `TestMultiParticipantScaling` | Ed25519 | 2-of-3, 4-of-5, 5-of-7, 7-of-10 |
+| `TestProtocolRobustness` | Ed25519 | 2-of-2, 5-of-5, 2-of-10 |
 
-2. **FROST DKG Protocol**: Complete DKG protocol with additional ciphersuites
-   - FROST-DKG-ED25519-SHA512
-   - FROST-DKG-SECP256K1-SHA256
+"All four" means Ed25519, P-256, ristretto255 and Ed448. secp256k1 is not covered here.
 
-3. **Protocol Variants**:
-   - SimplPedPoP (Simplified Pedersen PoP)
-   - EncPedPoP (Encrypted Pedersen PoP)
-   - Full protocol simulations with multiple participants
+The tests call the building blocks directly: polynomial generation, proofs of possession and share sums. Limits to know about:
 
-4. **Test Coverage**:
-   - Multiple participant configurations (3, 5, 7, 10+ participants)
-   - Various threshold settings
-   - Edge cases (minimum/maximum thresholds, minimum participants)
-   - Scaling tests
+- They do not call the round functions, share encryption or CertEq.
+- They do not check shares against the sender's commitments. The share check compares a value with itself.
+- `TestMultiParticipantScaling` measures no time.
 
-## Running Integration Tests
+## Run
 
-### Using Make (Recommended)
+| Command | Runs |
+|---------|------|
+| `make integration-test` | `./test/integration/...` in Docker |
+| `make integration-test-internal` | The same tests without Docker; the image runs this target |
+| `make integration-test-local` | All packages with the `integration` tag, without Docker |
+| `make test-libp2p-integration` | `./pkg/transport/libp2p` with the `integration` tag |
+| `make integration-test-libp2p` | One coordinator and three participants in Docker; see below |
+| `make integration-test-pkcs11` | The [PKCS#11 tests](pkcs11/README.md) |
+| `make coverage-integration` | The integration tests in Docker; writes `coverage/integration.out` and prints coverage per function |
+| `make ci-full` | `make ci`, then `make integration-test` |
 
-Run integration tests in Docker:
+`make integration-test-libp2p` cannot pass. It stops at the image build, because `libp2p/docker-compose.yml` names a `Dockerfile.test` that does not exist. The CLI also cannot finish a DKG on a network transport, which the test script waits for.
+
+You can also use Docker Compose:
+
 ```bash
-make integration-test
+docker compose -f test/integration/docker-compose.yml up --build --abort-on-container-exit
 ```
 
-This will:
-1. Build a Docker image with the test environment
-2. Run all integration tests in isolation
-3. Display test results
+## Docker image
 
-### Using Docker Compose
+`Dockerfile` starts from a pinned `golang` Alpine image and adds `git`, `make`, `gcc`, `musl-dev` and `bash`. It sets `CGO_ENABLED=1`, `GOOS=linux` and `GOARCH=amd64`.
 
-Alternatively, use docker-compose directly:
-```bash
-cd test/integration
-docker-compose up --build --abort-on-container-exit
-```
-
-### Running Locally (Not Recommended)
-
-If you must run locally without Docker:
-```bash
-go test -v -race -timeout 300s -tags=integration ./test/integration/...
-```
-
-**Warning**: Integration tests are designed to run in Docker containers. Running locally may have unexpected side effects.
-
-## Test Structure
-
-### TestFROSTDKGIntegration
-Tests the full FROST-DKG protocol with all supported ciphersuites. Each test:
-- Generates VSS polynomials for each participant
-- Creates and verifies proofs of possession
-- Distributes and verifies secret shares
-- Aggregates shares to compute signing shares
-- Validates the group verification key
-
-### TestFROSTDKGProtocol
-Tests the complete FROST DKG protocol including:
-- Host key generation
-- Session parameter setup
-- Round 1: Participant messages
-- Coordinator aggregation
-- Round 2: Certificate generation
-- Finalization and output validation
-- Recovery data verification
-
-### TestSimplPedPoP
-Tests the SimplPedPoP variant which is suitable for environments where:
-- Secure channels exist between participants
-- Broadcast channel is available
-- No encryption is needed for share distribution
-
-### TestMultiParticipantScaling
-Validates protocol performance with varying participant counts:
-- 3, 5, 7, 10 participants
-- 2/3 threshold configurations
-- Ensures protocol scales linearly
-
-### TestProtocolRobustness
-Tests edge cases:
-- Minimum participants (2 of 2)
-- Maximal threshold (t = n)
-- Minimal threshold (2 of 10)
-
-### TestVSSBasicOperations
-Validates basic VSS operations across all ciphersuites:
-- VSS generation from seed
-- Share generation
-- Share verification
-
-## Docker Environment
-
-### Base Image
-- golang:1.26.6-alpine
-
-### Dependencies
-- git
-- make
-- gcc (for CGO)
-- musl-dev
-- bash
-
-### Environment Variables
-- `CGO_ENABLED=1`: Required for some cryptographic operations
-- `GOOS=linux`
-- `GOARCH=amd64`
-- `GO_TEST_TIMEOUT=300s`: 5-minute timeout for complete test suite
-
-### Volumes
-- `go-mod-cache`: Caches Go module downloads
-- `go-build-cache`: Caches build artifacts
-- Source code mounted at `/app`
-
-## CI/CD Integration
-
-### Quick CI (Unit Tests Only)
-```bash
-make ci
-```
-
-### Full CI (With Integration Tests)
-```bash
-make ci-full
-```
-
-This runs:
-1. Dependency tidying
-2. Code formatting
-3. Linting
-4. Unit tests
-5. Integration tests in Docker
-6. Build verification
-
-## Test Coverage
-
-Generate coverage report for integration tests:
-```bash
-make coverage-integration
-```
-
-This creates:
-- `coverage/integration.out`: Raw coverage data
-- `coverage/integration.html`: HTML coverage report
-- Console output with function-level coverage
+The Compose file mounts the source at `/app` and keeps the Go module and build caches in volumes.
 
 ## Troubleshooting
 
-### Docker Build Fails
+**Tests time out.** The limit is the `-timeout 300s` flag in the Makefile. `GO_TEST_TIMEOUT` in `docker-compose.yml` has no effect. To use a longer limit, run Go directly:
+
 ```bash
-# Clean docker cache and rebuild
-docker system prune -a
-make integration-test
+go test -v -race -timeout 600s -tags=integration ./test/integration/...
 ```
-
-### Tests Timeout
-Increase timeout in `docker-compose.yml`:
-```yaml
-environment:
-  - GO_TEST_TIMEOUT=600s  # 10 minutes
-```
-
-### Out of Memory
-Reduce parallel test execution or increase Docker memory allocation.
-
-### Port Conflicts
-Integration tests don't expose ports, but ensure Docker has sufficient resources.
-
-## Best Practices
-
-1. **Always run in Docker**: Integration tests are designed for isolated environments
-2. **Use make targets**: Simplifies the test execution process
-3. **Check coverage**: Ensure new features have integration test coverage
-4. **Monitor performance**: Watch for tests that take unusually long
-5. **Clean up**: Use `make clean` to remove test artifacts
-
-## Contributing
-
-When adding new integration tests:
-1. Follow the existing test structure
-2. Use meaningful test names
-3. Test both success and failure paths
-4. Validate all protocol outputs
-5. Add documentation for complex scenarios
-6. Ensure tests are deterministic (no flaky tests)
-7. Keep tests focused and fast (< 30s per test)
-
-## References
-
-- [FROST DKG Documentation](../../docs/)
-- [FROST RFC 9591](https://datatracker.ietf.org/doc/rfc9591/)
-- [BIP-340 Schnorr Signatures](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki)

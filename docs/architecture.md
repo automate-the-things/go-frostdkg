@@ -1,196 +1,173 @@
 # Architecture Overview
 
-> **Status: REFERENCE** · Last verified: 2026-10-09
-> As-built package layout of go-frostdkg (`pkg/dkg`, `pkg/transport/*`). Package and error-file paths checked.
+> **Status: REFERENCE** · Last verified: 2026-12-23
+> As-built structure of go-frostdkg: the CLI, `pkg/dkg` and `pkg/transport`.
 
-go-frostdkg is a Go implementation of the FROST Distributed Key Generation protocol for threshold signatures, inspired by [ChillDKG](https://github.com/BlockstreamResearch/bip-frost-dkg). The system provides a modular architecture with pluggable transport layers and support for multiple FROST ciphersuites.
+go-frostdkg is a Go implementation of FROST distributed key generation (DKG),
+inspired by [ChillDKG](https://github.com/BlockstreamResearch/bip-frost-dkg).
+It has two parts:
+
+- **The protocol engine**, `pkg/dkg`. It runs the full DKG as function calls.
+  The caller moves the messages between parties.
+- **The transport layer**, `pkg/transport`. It connects a coordinator and
+  participants and relays messages.
+
+**The two parts are not connected.** No network transport completes a DKG.
+`RunDKG` on gRPC, HTTP, QUIC, Unix sockets, libp2p and MCP ends in
+`transport.ErrDKGNotImplemented`. Only the in-memory transport returns a result.
+It is a test double, and its output is fixed, not a real key. To generate keys,
+call `pkg/dkg` directly.
 
 ## System Architecture
 
 ```
-┌─────────────────────────────────────────────────┐
-│                 CLI Application                 │
-│                 (cmd/frostdkg)                  │
-└────────────────────────┬────────────────────────┘
-                         │
-            ┌────────────┴────────────┐
-            │                         │
-            ▼                         ▼
-     ┌─────────────┐           ┌─────────────┐
-     │ Coordinator │◄─────────►│ Participant │
-     │   (Relay)   │           │    (DKG)    │
-     └──────┬──────┘           └──────┬──────┘
-            │                         │
-            └────────────┬────────────┘
-                         │
-     ┌───────────────────┴───────────────────┐
-     │           Transport Layer             │
-     │           (pkg/transport)             │
-     │                                       │
-     │  • gRPC (TCP/Unix)  • libp2p (P2P)    │
-     │  • HTTP/REST        • MCP (JSON-RPC)  │
-     │  • QUIC (UDP)       • Memory (test)   │
-     └───────────────────┬───────────────────┘
-                         │
-     ┌───────────────────┴───────────────────┐
-     │          DKG Protocol Layer           │
-     │             (pkg/dkg)                 │
-     │                                       │
-     │  • EncPedPop (main protocol)          │
-     │  • SimplPedPop (base)                 │
-     │  • VSS (secret sharing)               │
-     │  • CertEq (equality proof)            │
-     │  • Schnorr (signatures)               │
-     └───────────────────────────────────────┘
+┌──────────────────────────────┐   ┌──────────────────────────────┐
+│      CLI (cmd/frostdkg)      │   │       Your application       │
+│   coordinator, participant   │   │      carries messages        │
+└──────────────┬───────────────┘   └──────────────┬───────────────┘
+               │                                  │
+               ▼                                  ▼
+┌──────────────────────────────┐   ┌──────────────────────────────┐
+│       Transport layer        │   │       Protocol engine        │
+│       (pkg/transport)        │   │          (pkg/dkg)           │
+│                              │   │                              │
+│  gRPC (TCP, Unix socket)     │   │  Full DKG with CertEq        │
+│  HTTP, QUIC, libp2p, MCP     │   │  Encrypted DKG               │
+│  Memory (test double)        │   │  Base DKG                    │
+│                              │   │  Share refresh and repair    │
+│  RunDKG over a network ends  │   │                              │
+│  in ErrDKGNotImplemented     │   │  Returns FROSTDKGOutput      │
+└──────────────────────────────┘   └──────────────────────────────┘
 ```
 
-## Package Structure
+## Packages
 
-### Core Packages
+| Package | Purpose |
+|---|---|
+| `cmd/frostdkg` | Command-line tool |
+| `pkg/dkg` | DKG protocol, CertEq, host keys, share refresh and repair |
+| `pkg/transport` | Transport interfaces, message types, serializers |
+| `pkg/transport/grpc` | gRPC over TCP and Unix sockets |
+| `pkg/transport/http` | HTTP |
+| `pkg/transport/quic` | QUIC |
+| `pkg/transport/libp2p` | libp2p, with optional DHT peer discovery |
+| `pkg/transport/mcp` | Model Context Protocol (JSON-RPC) |
+| `pkg/transport/memory` | In-memory test double |
+| `pkg/transport/tls` | TLS 1.3 configuration helpers |
 
-- **cmd/frostdkg** - CLI application providing coordinator and participant commands
-- **pkg/dkg** - FROST DKG protocol implementation (EncPedPop, SimplPedPop, VSS, CertEq)
-- **pkg/transport** - Transport layer abstraction and common interfaces
+## Protocol Flow
 
-### Transport Implementations
+This is the full protocol in `pkg/dkg`. Every participant already has a host key
+pair and knows the host public keys of all participants.
 
-- **pkg/transport/grpc** - gRPC over TCP and Unix domain sockets
-- **pkg/transport/http** - HTTP/REST with JSON
-- **pkg/transport/quic** - QUIC protocol (UDP-based)
-- **pkg/transport/libp2p** - libp2p peer-to-peer networking
-- **pkg/transport/mcp** - Model Context Protocol (JSON-RPC)
-- **pkg/transport/memory** - In-memory transport for testing
-- **pkg/transport/tls** - TLS 1.3 configuration utilities
+| Step | Function | What happens |
+|---|---|---|
+| 1 | `FROSTDKGFullParticipantStep1` | Creates a random polynomial, its VSS commitment and a Schnorr proof of possession. Applies share encryption. |
+| 2 | `FROSTDKGFullCoordinatorStep1` | Checks commitments and proofs, then combines the messages. |
+| 3 | `FROSTDKGFullParticipantStep2` | Checks commitments and proofs, decrypts and sums the shares, checks the sum against the commitments, and signs the transcript. |
+| 4 | `FROSTDKGFullCoordinatorFinalize` | Collects the signatures into a certificate and verifies it. |
+| 5 | `FROSTDKGFullParticipantFinalize` | Verifies every participant's signature and releases the output. |
 
-## DKG Protocol Flow
+Steps 3 to 5 include CertEq. Each participant signs the same transcript with its
+host key: the commitments, the threshold, the participant count and the host
+public keys. CertEq uses signatures. It is not a zero-knowledge proof. See
+[CertEq](certeq/engineering.md).
 
-FROST DKG executes in two rounds plus verification:
+The `*WithHostKey` variants take a `dkg.HostKey` in place of raw key bytes. See
+[Host keys](host-keys/engineering.md).
 
-1. **Setup**
-   - Coordinator starts and waits for participants
-   - Participants generate host keys and connect
-   - Participants send join messages with participant IDs
+## Ciphersuites
 
-2. **Round 1: EncPedPop Participant Messages**
-   - Generate VSS polynomial commitments
-   - Create Schnorr proof of possession (PoP)
-   - Generate encryption nonces
-   - Encrypt secret shares for each participant
-   - Send message to coordinator
+`pkg/dkg` supports the RFC 9591 ciphersuites:
 
-3. **Round 2: Share Distribution**
-   - Coordinator aggregates and broadcasts Round 1 messages
-   - Participants decrypt received shares
-   - Verify shares against VSS commitments
-   - Compute secret share sum
+| Ciphersuite | Curve | Hash | Security |
+|---|---|---|---|
+| `FROST-ED25519-SHA512-v1` (CLI default) | Ed25519 | SHA-512 | 128-bit |
+| `FROST-RISTRETTO255-SHA512-v1` | ristretto255 | SHA-512 | 128-bit |
+| `FROST-P256-SHA256-v1` | P-256 | SHA-256 | 128-bit |
+| `FROST-ED448-SHAKE256-v1` | Ed448 | SHAKE256 | 224-bit |
+| `FROST-secp256k1-SHA256-v1` | secp256k1 | SHA-256 | 128-bit |
 
-4. **CertEq: Certificate Equality Verification**
-   - All participants prove they derived the same group public key
-   - Uses non-interactive zero-knowledge proof
-   - Ensures protocol correctness without trusted coordinator
+Every transport except libp2p accepts only 32-byte host public keys in `RunDKG`.
+That rules out P-256, secp256k1 and Ed448, whose keys are longer. libp2p does not
+check the public key length.
 
-5. **Result**
-   - Each participant receives their threshold secret share
-   - All participants have the same threshold public key
-   - Output is compatible with go-frost signing
+## Transport Interfaces
 
-## Supported Ciphersuites
+The interfaces are in
+[`pkg/transport/interfaces.go`](../pkg/transport/interfaces.go). They have no
+methods for sending or receiving single messages; each transport does that
+internally.
 
-All RFC 9591 FROST ciphersuites are supported:
-
-| Ciphersuite | Curve | Hash | Security | Status |
-|-------------|-------|------|----------|--------|
-| FROST-ED25519-SHA512-v1 | Ed25519 | SHA-512 | 128-bit | Default |
-| FROST-RISTRETTO255-SHA512-v1 | ristretto255 | SHA-512 | 128-bit | Supported |
-| FROST-P256-SHA256-v1 | P-256 | SHA-256 | 128-bit | Supported |
-| FROST-ED448-SHAKE256-v1 | Ed448 | SHAKE256 | 224-bit | Supported |
-| FROST-secp256k1-SHA256-v1 | secp256k1 | SHA-256 | 128-bit | Supported |
-
-## Transport Layer Design
-
-All transport implementations provide the same interface:
-
-### Coordinator Interface
 ```go
 type Coordinator interface {
     Start(ctx context.Context) error
+    Stop(ctx context.Context) error
+    Address() string
+    SessionID() string
     WaitForParticipants(ctx context.Context, n int) error
-    BroadcastMessage(ctx context.Context, msg Message) error
-    ReceiveMessages(ctx context.Context) ([]Message, error)
-    Close() error
 }
-```
 
-### Participant Interface
-```go
 type Participant interface {
-    Connect(ctx context.Context) error
-    SendMessage(ctx context.Context, msg Message) error
-    ReceiveMessage(ctx context.Context) (Message, error)
-    Close() error
+    Connect(ctx context.Context, addr string) error
+    Disconnect() error
+    RunDKG(ctx context.Context, params *DKGParams) (*DKGResult, error)
 }
 ```
 
-### Message Serialization
+### Serialization
 
-Supports multiple codecs:
-- **JSON** - Human-readable, default
-- **CBOR** - Compact binary encoding
-- **MessagePack** - Efficient binary format
+`transport.NewSerializer` supports `json`, `msgpack`, `cbor`, `yaml`, `bson` and
+`toml`. The CLI flag `--codec` defaults to `json`. The libp2p coordinator always
+uses JSON, and MCP uses JSON-RPC.
 
-## Security Architecture
+## Security
 
-### Transport Security
-- **TLS 1.3** required for production deployments
-- **mTLS** optional for mutual authentication
-- **Protocol-specific security**:
-  - gRPC: TLS with certificate verification
-  - HTTP: HTTPS with optional client certificates
-  - QUIC: Native TLS 1.3 integration
-  - libp2p: Noise protocol or TLS
-  - Unix sockets: Filesystem permissions
+DKG messages must travel over confidential, authenticated channels, and the
+coordinator must be trusted.
 
-### Cryptographic Security
-- **Untrusted Coordinator** - Relay only, no cryptographic role
-- **Host Keys** - Each participant generates Ed25519 key pair
-- **CertEq Verification** - Ensures all participants agree on result
-- **VSS Commitments** - Verifiable secret sharing prevents cheating
-- **Proof of Possession** - Prevents rogue key attacks
+| Transport | Protection |
+|---|---|
+| gRPC | TLS 1.3 when a certificate is configured, otherwise plaintext |
+| HTTP | TLS 1.3 when a certificate is configured, otherwise plaintext |
+| QUIC | TLS 1.3, always required |
+| Unix socket | No TLS. `NewUnixServer` sets file mode `0600`; the CLI does not |
+| libp2p | Noise or libp2p TLS, always encrypted |
 
-## Error Handling
+The other transports are not covered by this table. Mutual TLS is optional. See
+[Security](security.md) for what the code does and does not enforce.
 
-All packages define typed errors:
-- Transport errors: `pkg/transport/errors.go`
-- DKG errors: `pkg/dkg/errors.go`
-- TLS errors: `pkg/transport/tls/errors.go`
+## Errors
 
-Critical invariants:
-- No error ignored (no `_` usage)
-- All errors propagated with context
-- Graceful degradation on non-critical failures
+Error values are defined in
+[`pkg/transport/errors.go`](../pkg/transport/errors.go),
+[`pkg/dkg/errors.go`](../pkg/dkg/errors.go) and
+[`pkg/transport/tls/errors.go`](../pkg/transport/tls/errors.go).
 
-## Integration Points
+## Using the Output with go-frost
 
-### go-frost Integration
-Output from FROST DKG is directly compatible with go-frost:
-- `DKGOutput.SecretShare` → FROST signing share
-- `DKGOutput.ThresholdPubkey` → FROST group public key
-- `DKGOutput.PublicShares` → FROST verification keys
+The engine returns `dkg.FROSTDKGOutput`, which uses go-frost group types:
 
-### CLI Usage
+| Field | Type | FROST role |
+|---|---|---|
+| `SecretShare` | `group.Scalar` | This participant's signing share |
+| `ThresholdPubkey` | `group.Element` | Group public key |
+| `PublicShares` | `[]group.Element` | Verification shares |
+
+## CLI
+
 ```bash
-# Start coordinator
-frostdkg coordinator --transport grpc --address localhost:9000
+# Start a coordinator
+frostdkg coordinator --protocol grpc --listen localhost:9000 \
+  --threshold 2 --participants 3 \
+  --tls-cert server.crt --tls-key server.key
 
-# Run participant
-frostdkg participant --coordinator localhost:9000 --threshold 2 --total 3
+# Connect a participant
+frostdkg participant --protocol grpc --coordinator localhost:9000 \
+  --id 0 --threshold 2 --output participant0.json \
+  --tls-ca ca.crt
 ```
 
-## Design Principles
-
-- Pluggable transports and ciphersuites
-- Clean abstractions with minimal dependencies
-- Lock-free algorithms, efficient serialization
-- Defense in depth, typed errors, zero trust coordinator
-- 90%+ code coverage with integration tests and benchmarks
-- RFC 9591 compliance
+These commands do not generate a key. The coordinator waits for participants and
+then runs until you stop it. The participant exits with a `DKG execution failed`
+error and writes no share file. See the [CLI reference](dkg/cli.md).

@@ -1,118 +1,51 @@
-# PKCS#11 Integration Tests
+# PKCS#11 integration tests
 
-This directory contains integration tests for hardware-backed key operations using PKCS#11.
+These tests are a scaffold. No test here runs a DKG, signs, or stores a key with an HSM, and go-frostdkg has no PKCS#11 implementation. To use an HSM today, implement the `HostKey` interface yourself; see [Host keys](../../../docs/host-keys/engineering.md).
 
-## Prerequisites
+All files need both build tags, `integration` and `pkcs11`.
 
-### SoftHSM2 Installation
+## What runs
 
-The tests use SoftHSM2 as a software-based PKCS#11 implementation for testing. The devcontainer includes SoftHSM2 pre-installed.
+| Test | Checks |
+|------|--------|
+| `TestPKCS11Available` | The module file exists, and so does the `SOFTHSM2_CONF` file if that variable is set. Fails if not. |
+| `TestCLIPkcs11Prerequisites` | The module file exists. Skips if not. |
+| `TestCLIHelpOutput` | `frostdkg --help` works. Skips without a binary. |
+| `TestCLIVersionOutput` | `frostdkg version` works. Skips without a binary. |
 
-For local development:
+Every other test always skips with a `TODO` message. That includes key generation, DKG, share storage, threshold signing, key refresh, share repair, mixed software and HSM participants, and all PKCS#11 CLI tests.
+
+`AllCiphersuites()` in `pkcs11_test.go` lists `FROST-P384-SHA384-v1`, which `pkg/dkg` does not support.
+
+## Setup
+
+The devcontainer installs SoftHSM2 and creates the token. On Debian or Ubuntu:
 
 ```bash
-# Ubuntu/Debian
 sudo apt-get install softhsm2 opensc
-
-# macOS
-brew install softhsm
-
-# Configure SoftHSM2
-sudo mkdir -p /var/lib/softhsm/tokens
-sudo chmod 755 /var/lib/softhsm/tokens
+softhsm2-util --init-token --slot 0 --label "test-token" --pin 1234 --so-pin 12345678
 ```
 
-### Environment Variables
+The helpers in `helpers.go` call `softhsm2-util` and `pkcs11-tool` (from `opensc`).
 
-- `SOFTHSM2_CONF`: Path to SoftHSM2 configuration file (default: `/etc/softhsm/softhsm2.conf`)
-- `PKCS11_MODULE`: Path to PKCS#11 module library (default: `/usr/lib/softhsm/libsofthsm2.so`)
+| Variable | Default | Use |
+|----------|---------|-----|
+| `PKCS11_MODULE` | `/usr/lib/softhsm/libsofthsm2.so` | PKCS#11 module |
+| `SOFTHSM2_CONF` | None in the tests; the devcontainer sets `/etc/softhsm/softhsm2.conf` | SoftHSM2 configuration |
+| `FROSTDKG_BINARY` | First match of `../../../cmd/frostdkg/frostdkg`, `./frostdkg`, `frostdkg` | CLI binary to test |
 
-## Running Tests
+The default token is `test-token`, with PIN `1234` and SO-PIN `12345678`. The devcontainer also creates `ed25519-token`, `secp256k1-token` and `p256-token`; no test uses them.
 
-### Using Make
+## Run
 
 ```bash
-# Run all PKCS#11 integration tests
 make integration-test-pkcs11
-
-# Run specific ciphersuite tests
-make integration-test-pkcs11-ed25519
-make integration-test-pkcs11-secp256k1
+make coverage-pkcs11   # writes coverage/pkcs11.out and coverage/pkcs11.html
 ```
 
-### Using Go directly
-
-```bash
-# Run all PKCS#11 tests
-go test -v -tags="integration pkcs11" ./test/integration/pkcs11/...
-
-# Run specific test
-go test -v -tags="integration pkcs11" -run TestDKGWithPKCS11_AllCiphersuites ./test/integration/pkcs11/...
-```
-
-## Test Coverage
-
-### Ciphersuites Tested
-
-- FROST-ED25519-SHA512-v1
-- FROST-ED448-SHAKE256-v1
-- FROST-secp256k1-SHA256-v1
-- FROST-P256-SHA256-v1
-- FROST-P384-SHA384-v1
-- FROST-ristretto255-SHA512-v1
-
-### Test Scenarios
-
-1. **Key Generation**: Generate key pairs in HSM and verify they work
-2. **DKG Protocol**: Run full DKG with HSM-backed host keys
-3. **Secret Share Storage**: Store and retrieve shares from HSM
-4. **Threshold Signing**: Perform threshold signatures with HSM keys
-5. **Key Refresh**: Proactive security through key refresh
-6. **Share Repair**: Recover lost shares using remaining participants
-7. **Cross-Backend Compatibility**: Mixed software/HSM participants
-
-## Token Configuration
-
-Default test token settings:
-- Label: `test-token`
-- PIN: `1234`
-- SO-PIN: `12345678`
-
-Additional ciphersuite-specific tokens:
-- `ed25519-token`: For Ed25519 curve tests
-- `secp256k1-token`: For secp256k1 curve tests
-- `p256-token`: For P-256 curve tests
-
-## Assertions
-
-Tests include comprehensive assertions to verify:
-
-- Signature validity
-- Public key correctness
-- Share consistency
-- Cross-participant compatibility
-- Proper error handling for invalid operations
+`make integration-test-pkcs11-ed25519` and `make integration-test-pkcs11-secp256k1` run no tests: their `-run` filters match no test name.
 
 ## Troubleshooting
 
-### Common Issues
-
-1. **Token not initialized**
-   ```bash
-   softhsm2-util --init-token --slot 0 --label "test-token" --pin 1234 --so-pin 12345678
-   ```
-
-2. **Permission denied**
-   ```bash
-   sudo chown -R $(whoami) /var/lib/softhsm/tokens
-   ```
-
-3. **Module not found**
-   Check the `PKCS11_MODULE` environment variable points to the correct library.
-
-### Debug Mode
-
-Enable verbose logging:
-```bash
-SOFTHSM2_CONF=/etc/softhsm/softhsm2.conf go test -v -tags="integration pkcs11" ./test/integration/pkcs11/...
-```
+- **Module not found:** set `PKCS11_MODULE` to the path of `libsofthsm2.so` on your system.
+- **CLI tests skip:** set `FROSTDKG_BINARY` to an absolute path.

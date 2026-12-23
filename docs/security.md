@@ -1,6 +1,6 @@
 # Security Policy
 
-> **Status: NORMATIVE** · Scope: go-frostdkg · Last verified: 2026-10-09
+> **Status: NORMATIVE** · Scope: go-frostdkg · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 ## Supported Versions
@@ -11,237 +11,208 @@
 
 ## Reporting a Vulnerability
 
-Please report security vulnerabilities by:
+- **Sensitive issues**: open a private
+  [GitHub security advisory](https://github.com/jeremyhahn/go-frostdkg/security/advisories).
+- **Non-sensitive issues**: open a public GitHub issue.
 
-1. **GitHub Security Advisories**: Open a private security advisory at https://github.com/jeremyhahn/go-frostdkg/security/advisories
-2. **Email**: Contact the maintainers directly
-3. **GitHub Issues**: For non-sensitive issues, open a public GitHub issue
+We aim to respond to security reports within 48 hours.
 
-We aim to respond to security reports within 48 hours and provide fixes for critical vulnerabilities promptly.
+## What Is Protected Today
 
-## Security Practices
+The security properties below belong to the protocol engine, `pkg/dkg`. They do
+not apply to a DKG started over a network transport, because no network transport
+completes one: `RunDKG` ends in `transport.ErrDKGNotImplemented`. The in-memory
+transport is a test double with fixed output. Never use its result as a key.
 
-### Code Quality
+## Requirements
 
-- All code passes `gosec` security scanning
-- Static analysis with `golangci-lint`
-- Vulnerability scanning with `govulncheck`
-- Race condition detection enabled in tests
+- DKG messages must travel over confidential, authenticated channels.
+- The coordinator must be trusted.
 
-### Cryptographic Security
+These requirements apply to every DKG function in `pkg/dkg`, including the ones
+that encrypt shares. The code does not check that you meet them.
 
-- TLS 1.3 minimum version enforced
-- Strong cipher suites only (AES-256-GCM, AES-128-GCM, ChaCha20-Poly1305)
-- ECDSA P-256 and Ed25519 key types supported
-- Secure random number generation via `crypto/rand`
-- Memory zeroization for sensitive key material
-- Application-level share encryption via ECDH (see [encryption.md](encryption.md))
+## Protocol Properties
 
-### File Security
+### Enforced by `pkg/dkg`
 
-- Key share files created with `0600` permissions (owner read/write only)
-- Directory permissions set to `0750`
-- `verify --share` cleans the share path with `filepath.Clean`
+- **Parameters**: the threshold is at least 2 and at most the participant count.
+- **Proof of possession**: each participant proves knowledge of its polynomial's
+  constant term. Invalid proofs are rejected.
+- **Share verification**: each participant checks its summed share against the
+  summed VSS commitments.
+- **Own commitment**: each participant checks that its own commitment is unchanged
+  in the combined message.
+- **Agreement**: in the full protocol, a participant accepts the output only after
+  verifying a CertEq signature from every participant over the same transcript.
+
+### Share encryption
+
+The `FROSTDKGEnc*` and `FROSTDKGFull*` functions add a layer of share encryption,
+with keys derived by ECDH between host keys. The base functions
+`FROSTDKGParticipantRound1` and `FROSTDKGParticipantRound2` do not. This layer
+does not replace the [requirements](#requirements) above. See
+[Host keys](host-keys/engineering.md).
+
+```
+pad             = H4("ecdh pad", sender nonce, shared point)   (simplified)
+encrypted_share = share XOR pad
+```
+
+### Not provided
+
+- **Forward secrecy**: the encryption relies on long-term host keys. If a host key
+  is compromised, treat the shares encrypted with it as exposed, including those
+  from past ceremonies.
+- **Authenticated encryption**: the cipher does not detect changes. A changed
+  share is caught later, by the share check.
+- **Session ID in CertEq**: signatures cover the participant index, threshold,
+  participant count, host public keys and commitments, but no session ID. Use
+  fresh randomness for every ceremony.
+
+The CertEq message is:
+
+```
+"FROST-DKG/certeq" (zero-padded to 33 bytes) || index || threshold || n || hostpubkeys || transcript
+```
+
+## Transport Security
+
+| Transport | Encryption | Notes |
+|---|---|---|
+| gRPC, HTTP | TLS 1.3 when a certificate is configured, otherwise none | |
+| QUIC | TLS 1.3, always | Configuration without TLS is rejected |
+| libp2p | Noise or libp2p TLS, always | Ties each participant index to its peer ID. Any peer may join until the session is full. |
+| Unix socket | None | `NewUnixServer` sets the socket's mode to `0600`. The CLI does not set it, so protect the socket's directory. |
+
+- The TLS helpers set TLS 1.3 as both minimum and maximum version. Go selects the
+  cipher suite.
+- A server requires client certificates (mTLS) only when a CA file is configured.
+- Certificate pinning is not implemented.
+- The CLI `--insecure` flag lets the commands run without TLS files. On gRPC
+  and HTTP this means plaintext. It does not turn off certificate verification
+  when TLS is in use.
+
+When you deploy a coordinator:
+
+1. Configure TLS, and use mTLS with a CA you control.
+2. Do not use `--insecure` outside local testing.
+3. Restrict network access to the expected participants.
+4. Put rate limiting in front of the coordinator. Only libp2p has a bandwidth
+   limiter, and it is off unless you enable it.
+
+## Key Material
+
+### Host keys
+
+`dkg.HostKey` is an interface with `ECDH`, `Sign` and `PublicKey`. The repository
+provides one implementation, `SoftwareHostKey`. It includes no TPM, HSM or
+PKCS#11 implementation and no key attestation. You can write a hardware-backed
+implementation. It must:
+
+- return the raw shared point from `ECDH`, without hashing;
+- sign as `SoftwareHostKey` does: ECDSA for P-256, Schnorr for the others;
+- serialize the public key in the ciphersuite's format.
+
+### Session randomness
+
+Session randomness is a **secret, not a public nonce**. The participant's
+polynomial is derived from it. Generate it with `crypto/rand`, keep it secret and
+never reuse it.
+
+### Secrets held in enclaves
+
+These fields are `secmem.SecretBytes` values: encrypted in memory, and decrypted
+only while an operation uses them.
+
+| Secret | Where |
+|---|---|
+| Host secret key bytes | `SoftwareHostKey`, `DKGParams.HostSeckey` |
+| Session randomness | `DKGParams.Random` |
+| Participant session seed | `FROSTDKGParticipantState.Seed` |
+| Host key held by DKG state | `FROSTDKGEncParticipantState.HostSeckey`, `FROSTDKGFullParticipantState1.HostSeckey` |
+| Secret share in a transport result | `DKGResult.SecretShare` |
+
+Read a secret inside a callback, and do not keep the bytes after it returns:
+
+```go
+err := secmem.WithSecret(result.SecretShare, func(share []byte) error {
+    return persist(share) // do not retain share
+})
+```
+
+`transport.SealSecret` copies its input before sealing it. The caller must still
+wipe the original. `secmem.NewSecretBytes` wipes the slice it is given.
+
+### Secrets not held in enclaves
+
+- `FROSTDKGOutput.SecretShare` is a `group.Scalar`. Wipe it with
+  `ZeroizeWithGroup`. Plain `Zeroize` only drops the reference.
+- `SoftwareHostKey` also keeps a scalar derived from the secret key in ordinary
+  memory.
+- `SoftwareHostKey.SecretKey()` returns plain bytes so that a key can be saved.
+  Wipe them with `dkg.ZeroBytes` after use.
+- `SecretPackage` and `SecureScalar` hold plain bytes. They are exported, but
+  nothing in this repository uses them.
+- Share refresh and repair functions use plain scalars and packages. The caller
+  must protect them in memory and in transit.
+- The CLI handles hex-encoded shares as strings, which cannot be wiped reliably.
+
+This list may not be complete. Do not assume that a value missing from it is
+public.
+
+### Zeroization
+
+```go
+defer state.Zeroize()
+defer output.ZeroizeWithGroup(cs.Group())
+defer dkg.ZeroBytes(secretKey)
+```
+
+`DKGParams.Zeroize`, `DKGResult.Zeroize` and the DKG state `Zeroize` methods
+destroy the enclaves they own.
+
+**The caller owns a `HostKey`.** The `*WithHostKey` functions only borrow it, and
+the state's `Zeroize` only drops the reference. Zeroize the key yourself when you
+no longer need it, not after each ceremony.
+
+```go
+hostKey, err := dkg.GenerateSoftwareHostKey(cs)
+if err != nil {
+    return err
+}
+defer hostKey.Zeroize()
+
+state1, msg1, err := dkg.FROSTDKGFullParticipantStep1WithHostKey(
+    cs, hostKey, hostPubkeys, threshold, index, random)
+```
+
+### Files
+
+- `certgen` writes private keys with mode `0600` and creates its output directory
+  with mode `0750`.
+- The CLI writes key share files with mode `0600`. It does so only after a
+  successful DKG, which no network transport reaches.
+- Store shares and backups encrypted, and limit who can read them.
 
 ## Known Vulnerabilities
 
 ### GO-2024-3218: Content Censorship via Kademlia DHT
 
-**Status:** No fix available (as of 2025-01)
+- **Package**: `github.com/libp2p/go-libp2p-kad-dht` (`go.mod` pins v0.39.0)
+- **Affects**: DHT peer discovery in the libp2p transport. `pkg/dkg` does not use
+  the DHT.
+- **Mitigation**: connect to peers directly, or use gRPC, HTTP or QUIC. The DHT
+  runs only if you configure the discovery service. The CLI does not start it.
+- **Details**: <https://pkg.go.dev/vuln/GO-2024-3218>
 
-**Affected Package:** `github.com/libp2p/go-libp2p-kad-dht` (go.mod pins v0.38.0)
+## Security Checks
 
-**Description:** Content Censorship in the InterPlanetary File System (IPFS) via Kademlia DHT abuse.
-
-**Impact:** This vulnerability affects the DHT-based peer discovery functionality in the libp2p transport layer. The core DKG cryptographic operations are not affected.
-
-**Mitigation:**
-- Use direct peer connections instead of DHT discovery for production deployments
-- Configure bootstrap peers explicitly rather than relying on DHT peer discovery
-- Use alternative transport protocols (gRPC, HTTP, QUIC) that don't rely on DHT
-
-**Tracking:** https://pkg.go.dev/vuln/GO-2024-3218
-
-This document will be updated when a fix becomes available.
-
-## Best Practices for Production
-
-### Transport Security
-
-1. **Always use TLS** for network transports (gRPC, HTTP, QUIC)
-2. **Use mTLS** for mutual authentication when possible
-3. **Avoid `--insecure` flag** in production - it disables certificate verification
-4. **Use trusted CA certificates** instead of self-signed certificates
-
-### Key Management
-
-1. **Protect secret shares** - never transmit over insecure channels
-2. **Secure storage** - use encrypted filesystems or HSMs
-3. **Backup procedures** - implement secure backup for key shares
-4. **Access control** - restrict file permissions to authorized users only
-
-### Network Security
-
-1. **Firewall configuration** - restrict coordinator access to authorized participants
-2. **Rate limiting** - prevent DoS attacks on coordinator endpoints
-3. **Monitoring** - log and monitor DKG session activity
-4. **Session isolation** - use unique session IDs to prevent cross-session interference
-
-## Encrypted DKG Security
-
-go-frostdkg supports application-level encryption of secret shares using ECDH key agreement. See [encryption.md](encryption.md) for full documentation.
-
-### Security Properties
-
-**Confidentiality**: Secret shares are encrypted using ECDH-derived keys before transmission. Even if an attacker captures network traffic, shares remain protected.
-
-**Forward Secrecy (per-session)**: Ephemeral nonces are generated for each DKG session. Compromising a host key does not reveal shares from past sessions.
-
-**Defense in Depth**: Encrypted DKG provides protection independent of transport security. Use both TLS and encrypted DKG for maximum security.
-
-**Replay Protection**: CertEq signatures include session context binding (threshold, participant count, all host public keys) preventing cross-session replay attacks.
-
-### When to Use Encrypted DKG
-
-| Threat Model | Recommendation |
-|--------------|---------------|
-| Passive network attacker | TLS sufficient |
-| Active MITM attacker | TLS with certificate pinning |
-| Compromised transport | Encrypted DKG required |
-| Untrusted coordinator | Encrypted DKG required |
-| Hardware key storage | Encrypted DKG with HostKey interface |
-| Regulatory compliance | Encrypted DKG + HSM |
-
-### HostKey Security
-
-The HostKey interface enables hardware-backed keys:
-
-1. **TPM Integration**: Private keys never leave the TPM
-2. **HSM Support**: PKCS#11 or vendor APIs for ECDH/signing
-3. **Key Attestation**: Verify keys are hardware-protected
-
-Implementation requirements:
-- ECDH must compute raw shared point (no hashing)
-- Signatures must follow the scheme `SoftwareHostKey` uses (ECDSA for P-256, Schnorr otherwise)
-- Public key serialization must match ciphersuite expectations
-
-### Cryptographic Details
-
-**ECDH Pad Derivation**:
-```
-pad = hashToBytes(cs, "ecdh pad", nonce_order || shared_point)
-```
-
-**Share Encryption**:
-```
-encrypted_share = share XOR pad[:share_length]
-```
-
-**CertEq Message Format**:
-```
-message = "FROST-DKG/certeq" || index || threshold || n || hostpubkeys || transcript
-```
-
-### Zeroization
-
-Always zeroize sensitive data after use:
-
-```go
-defer state.Zeroize()
-defer output.ZeroizeWithGroup(cs.Group())
-dkg.ZeroBytes(secretKey)
-```
-
-### Secrets live in enclaves, not in `[]byte`
-
-These are sealed in a `secmem.SecretBytes` — encrypted at rest with memguard's
-Enclave, decrypted into `mlock`'d memory only for the moment an operation needs
-them:
-
-| Secret | Where |
-|---|---|
-| Host secret key | `SoftwareHostKey` (unexported), `DKGParams.HostSeckey` |
-| Session randomness | `DKGParams.Random` |
-| Participant session seed | `FROSTDKGParticipantState.Seed` |
-| Host key held by DKG state | `FROSTDKGEncParticipantState.HostSeckey`, `FROSTDKGFullParticipantState1.HostSeckey` |
-| Resulting secret share | `DKGResult.SecretShare` |
-
-A plain `[]byte` field would sit on the swappable heap for the whole life of the
-key, which is what a `ZeroBytes` at the end cannot undo.
-
-`DKGParams.Random` is on that list because it is a **secret, not a nonce**:
-combined with the host key it derives the participant seed, so anyone holding
-both can reproduce the share.
-
-Reading one is a borrow window, and the bytes must not outlive it:
-
-```go
-if err := secmem.WithSecret(result.SecretShare, func(share []byte) error {
-    return persist(share) // do not retain `share` past this callback
-}); err != nil { /* ... */ }
-```
-
-Build one with `transport.SealSecret` (or `dkg`'s internal `sealCopy`), which
-copies before sealing. `secmem.NewSecretBytes` zeroes the slice it is handed —
-use it directly only when destroying your source buffer is what you want.
-
-Releasing a secret **destroys** the enclave rather than zeroing a slice that
-still exists: `DKGParams.Zeroize`, `DKGResult.Zeroize`, and the DKG state
-`Zeroize` methods all do this for the secrets they own.
-
-#### What is deliberately NOT in an enclave
-
-Stated so the list above can be audited rather than assumed:
-
-- **`FROSTDKGOutput.SecretShare`** is a `group.Scalar`. `secmem`'s own package
-  documentation excludes scalars — they are managed by external crypto
-  libraries and cannot be wrapped. It is zeroized through the group API
-  instead.
-- **`SoftwareHostKey.SecretKey()`** returns a plain `[]byte` on purpose, because
-  `HostKeyGenerator.LoadHostKey` defines software keys as exportable and
-  persisting a key needs it. It is the one documented way out of protected
-  memory: the caller owns that exposure and must `ZeroBytes` the result as soon
-  as it is consumed. Whether the export should exist at all is an open
-  question.
-- **`SecretPackage` and `SecureScalar`** (`pkg/dkg/zeroize.go`) still hold
-  plain `[]byte`. They are exported but unused — no caller anywhere in this
-  repository — and removing exported symbols is not a change to make in
-  passing. Tracked as issue #25.
-- **Hex-encoded key material in the CLI's output file** is a `string` on its way
-  to disk. Strings cannot be scrubbed soundly, so the exposure is the file's
-  `0600` mode, not the in-memory copy.
-
-Anything not on either list is public: host public keys, the threshold public
-key, public shares, and `DKGResult.RecoveryData`.
-
-**A borrower never wipes what it borrowed.** A `HostKey` passed into any of
-the `*WithHostKey` entry points stays owned by the caller: the DKG state holds
-a reference for the ceremony and its `Zeroize()` only drops that reference.
-Zeroizing the key is the caller's job, and only once the key itself is
-finished — not once a session is. A host key is a long-lived identity key that
-signs both steps of a ceremony and usually outlives many ceremonies.
-
-```go
-hostKey, err := dkg.GenerateSoftwareHostKey(cs)
-if err != nil { /* ... */ }
-defer hostKey.Zeroize() // the owner zeroizes; the DKG state never does
-
-state1, msg1, err := dkg.FROSTDKGFullParticipantStep1WithHostKey(cs, hostKey, /* ... */)
-```
-
-## Dependency Security
-
-Dependencies are regularly audited using:
+CI runs `golangci-lint`, `gosec`, `govulncheck`, `go mod verify`, `trivy` and the
+tests with the race detector. The `gosec` exclusions and the `govulncheck`
+allowlist are in the [Makefile](../Makefile).
 
 ```bash
-# Check for known vulnerabilities
-make vulncheck
-
-# Run security scan
-make security
+make vulncheck   # known vulnerabilities
+make security    # gosec, vulncheck, mod-verify and trivy
 ```
-
-## Changelog
-
-- 2025-01: Initial security policy, documented GO-2024-3218
-- 2025-01: Added Encrypted DKG security section, HostKey documentation

@@ -1,45 +1,43 @@
-# Test Vectors Package
+# Test vectors
 
-This package provides RFC 9591 FROST DKG test vectors for all supported ciphersuites.
+Package `testvectors` embeds DKG test vectors for five ciphersuites and loads them into Go structs. Every set is a 2-of-3 DKG. Byte values are hex strings.
 
-## Quick Start
+## Loaders
+
+Each loader returns `(*DKGVectors, error)`.
+
+| Loader | File | `Config.Name` |
+|--------|------|---------------|
+| `GetEd25519Vectors` | `vectors_ed25519.json` | `FROST(Ed25519, SHA-512)` |
+| `GetEd448Vectors` | `vectors_ed448.json` | `FROST(Ed448, SHAKE256)` |
+| `GetP256Vectors` | `vectors_p256.json` | `FROST(P-256, SHA-256)` |
+| `GetRistretto255Vectors` | `vectors_ristretto255.json` | `FROST(Ed25519, SHA-512)` |
+| `GetSecp256k1Vectors` | `vectors_secp256k1.json` | `FROST(secp256k1, SHA-256)` |
+
+The ristretto255 file carries the Ed25519 name and group in its `config` block. Do not pick a ciphersuite by `Config.Name` or `Config.Group`; pick it by loader.
+
+## Usage
 
 ```go
-import "github.com/jeremyhahn/go-frostdkg/test/testvectors"
-
-// Load test vectors
 vectors, err := testvectors.GetEd25519Vectors()
 if err != nil {
-    log.Fatal(err)
+	log.Fatal(err)
 }
 
-// Access configuration
-fmt.Println(vectors.Config.Name) // "FROST(Ed25519, SHA-512)"
+fmt.Println(vectors.Config.Name) // FROST(Ed25519, SHA-512)
 
-// Access participant data
-participant := vectors.Inputs.Participants["1"]
+participant := vectors.Inputs.Participants["1"] // keys are 1-based IDs
 fmt.Println(participant.Identifier) // 1
 ```
 
-## Available Loaders
+See `example_test.go` for more.
 
-- `GetEd25519Vectors()` - FROST(Ed25519, SHA-512)
-- `GetEd448Vectors()` - FROST(Ed448, SHAKE256)
-- `GetP256Vectors()` - FROST(P-256, SHA-256)
-- `GetRistretto255Vectors()` - FROST(ristretto255, SHA-512)
-- `GetSecp256k1Vectors()` - FROST(secp256k1, SHA-256)
+## What the tests cover
 
-## Test Coverage
+- The tests in this package check that the files parse and are consistent. They do no cryptography.
+- `pkg/dkg/dkg_testvector_test.go` checks the DKG code against the Ed25519, P-256, ristretto255 and secp256k1 vectors. It does not use the Ed448 vectors.
 
-Current test coverage: 83.3%
-
-Run tests:
 ```bash
 go test ./test/testvectors/...
-```
-
-View coverage:
-```bash
-go test -coverprofile=coverage.out ./test/testvectors
-go tool cover -html=coverage.out
+go test -run TestVector ./pkg/dkg
 ```

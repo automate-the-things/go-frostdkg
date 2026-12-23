@@ -1,33 +1,44 @@
 # go-frostdkg Documentation
 
-> **Status: REFERENCE** · Last verified: 2026-10-09
-> Index of the go-frostdkg docs. Every link below resolves.
+> **Status: REFERENCE** · Last verified: 2026-12-23
+> Index of the go-frostdkg documentation.
 
-FROST Distributed Key Generation implementation in Go.
+The `pkg/dkg` library runs a complete DKG. No network transport does, and neither does the CLI: `RunDKG` returns `transport.ErrDKGNotImplemented`. Start with the [project README](../README.md).
 
-## Contents
+## Project
 
-| Document | Description |
-|----------|-------------|
-| [Getting Started](getting-started.md) | Quick start guide with examples |
-| [CLI Reference](cli.md) | Complete command-line reference |
-| [Architecture](architecture.md) | System design and package structure |
-| [Transport Layer](transport.md) | Protocol comparison and configuration |
-| [CertEq Protocol](certeq.md) | Certificate equality protocol details |
-| [DHT Discovery](dht.md) | libp2p DHT-based peer discovery |
-| [Encryption & HostKey](encryption.md) | Encrypted DKG and HSM/TPM integration |
+| Page | Covers |
+|------|--------|
+| [Architecture](architecture.md) | Packages and how they fit together |
 | [Security](security.md) | Security policy and known vulnerabilities |
+| [Standards](reference/README.md) | Index of the standards the project refers to |
 
-## Quick Links
+## Features
 
-- New users: start with [Getting Started](getting-started.md)
-- CLI usage: [CLI Reference](cli.md)
-- Integration: read [Architecture](architecture.md) then [Transport Layer](transport.md)
-- Protocol details: [CertEq Protocol](certeq.md) and [DHT Discovery](dht.md)
-- HSM/TPM integration: [Encryption & HostKey](encryption.md)
-- Security: [Security Policy](security.md)
+| Page | Covers |
+|------|--------|
+| [DKG user guide](dkg/user.md) | Getting started |
+| [CLI reference](dkg/cli.md) | `frostdkg` commands and flags |
+| [DKG transports](dkg-transports/engineering.md) | Network transports and what they do today |
+| [Peer discovery](peer-discovery/engineering.md) | Finding peers through the libp2p DHT |
+| [CertEq](certeq/engineering.md) | How participants confirm they agree on the result |
+| [Host keys](host-keys/engineering.md) | Share encryption, and host keys held in an HSM or TPM |
 
-## External Resources
+## Package READMEs
 
-- [FROST RFC 9591](https://datatracker.ietf.org/doc/rfc9591/)
-- [go-frost library](https://github.com/jeremyhahn/go-frost)
+| Page | Covers |
+|------|--------|
+| [cmd/frostdkg](../cmd/frostdkg/README.md) | CLI |
+| [pkg/transport/grpc](../pkg/transport/grpc/README.md) | gRPC transport |
+| [pkg/transport/libp2p](../pkg/transport/libp2p/README.md) | libp2p transport |
+| [pkg/transport/mcp](../pkg/transport/mcp/README.md) | MCP transport |
+| [pkg/transport/tls](../pkg/transport/tls/README.md) | TLS configuration |
+
+## Test READMEs
+
+| Page | Covers |
+|------|--------|
+| [test/integration](../test/integration/README.md) | Integration tests |
+| [test/integration/api](../test/integration/api/README.md) | API integration tests |
+| [test/integration/pkcs11](../test/integration/pkcs11/README.md) | PKCS#11 integration tests |
+| [test/testvectors](../test/testvectors/README.md) | Test vectors |

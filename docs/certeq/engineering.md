@@ -145,3 +145,33 @@ See [Full protocol](../dkg/engineering.md#full-protocol) for the steps and [Host
 - The prefix separates CertEq signatures from other uses of the host key.
 - Each signature is bound to the participant index, the threshold, all host public keys and the transcript. Changing any of them makes it invalid.
 - A valid certificate proves agreement only among the holders of the host public keys you pass in. Check those keys through a trusted channel first.
+
+## Test strategy
+
+```bash
+make test-dkg    # pkg/dkg with the race detector
+```
+
+The CertEq tests are unit tests in `pkg/dkg`. They have no build tag and need no network.
+
+| Test file | What it checks |
+|-----------|----------------|
+| `certeq_test.go` | Message length, prefix, padding and index; signing and verification, with their errors; signature order in the certificate; whole flow with Ed25519 and 2, 3, 5 and 10 participants |
+| `certeq_coverage_test.go` | Exact errors; complete certificates with Ed25519, P-256, ristretto255 and Ed448; the message changes with the index, threshold, host keys and transcript |
+| `signer_test.go` | All five built-in signers: IDs, sizes, wrong messages, corrupted signatures and invalid keys |
+| `frostdkg_full_test.go` | Full protocol with CertEq: all five ciphersuites with 2-of-3; rejected signatures and certificates |
+| `frostdkg_coverage_test.go` | Step 2 errors, including an invalid secret key and a missing signer |
+
+To test a signing failure, `certeq_test.go` passes a `mockSigner` in place of a real `Signer`.
+
+**CI.** The `test`, `fips` and `integration-test` jobs all run these tests. The benchmarks in `certeq_test.go` do not run in CI. Use `make bench-dkg`.
+
+**Gaps**
+
+- There are no fixed test vectors for the CertEq message or certificate. The tests do not compare the encoded threshold, participant count, host keys or transcript with expected bytes.
+- No test reads `InvalidSignatureError.ParticipantIndex` from the error that `CertEqVerify` returns. The tests check the index in the error text only.
+- No test checks `*CertEqSigningError` or `*CertificateLengthError` by type.
+- The full-protocol tests check that a bad signature or certificate returns an error, but not which error.
+- No network transport runs CertEq, so no transport test covers it.
+
+See [DKG test strategy](../dkg/engineering.md#test-strategy) for the other tests in the package.

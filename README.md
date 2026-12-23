@@ -392,7 +392,7 @@ make bench             # Benchmarks
 make lint              # Linters (needs golangci-lint and actionlint)
 ```
 
-`make help` lists every target.
+`make help` lists the main targets.
 
 ## Acknowledgments
 

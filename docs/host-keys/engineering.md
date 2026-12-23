@@ -165,7 +165,7 @@ Use an output only after the finalize step succeeds. It holds `SecretShare`, `Th
 | Error | Meaning |
 |-------|---------|
 | `ErrInvalidSecretKey` | The secret key has the wrong length |
-| `ErrUnknownCiphersuite` | The ciphersuite is not supported |
+| `ErrUnknownCiphersuite`, `ErrUnsupportedCiphersuite` | The ciphersuite is not supported. ECDH with a raw secret key returns the second one |
 | `ErrHostKeyZeroized` | The software key was already zeroized |
 | `ErrHostKeyECDHFailed` | ECDH failed, for example on an invalid public key |
 | `ErrHostKeySignFailed` | Signing failed |
@@ -193,3 +193,49 @@ See the [CLI reference](../dkg/cli.md) for all flags.
 - Protect stored host keys with file permissions (0600) or hardware.
 - Check every participant's host public key through a trusted channel before the DKG.
 - Do not reuse a host key in sessions with a different set of participants.
+
+## Test strategy
+
+```bash
+make test-dkg                  # pkg/dkg, no build tag
+make test-cli                  # cmd/frostdkg, no build tag
+make integration-test-local    # all packages, tag: integration
+make integration-test-pkcs11   # PKCS#11 scaffold, tags: integration pkcs11
+```
+
+Unit tests in `pkg/dkg`:
+
+| Test file | What it checks |
+|-----------|----------------|
+| `hostkey_test.go` | Key generation, ECDH and signatures with all five ciphersuites; length, nil and verification errors |
+| `hostkey_zeroized_test.go` | `Sign` and `ECDH` return `ErrHostKeyZeroized` after `Zeroize` |
+| `hostkey_borrow_test.go` | Zeroizing a protocol state leaves the caller's `HostKey` usable |
+| `secret_enclave_test.go` | How the software key stores and destroys its secret |
+| `zeroize_test.go` | `Zeroize` on the output and on every protocol state |
+| `frostdkg_encrypted_test.go` | Encrypted protocol with raw secret keys, all five ciphersuites |
+| `frostdkg_hostkey_test.go` | Encrypted and full protocol with a `HostKey`, all five ciphersuites |
+| `frostdkg_coverage_test.go` | Share encryption with a `HostKey`; failing `ECDH` and `Sign` calls |
+| `frostdkg_coordmsg_bounds_test.go` | A coordinator message with too few public nonces is rejected |
+| `frostdkg_ecdh_serialization_test.go` | Serialization errors during ECDH |
+
+CLI tests in `cmd/frostdkg`:
+
+| Test file | Build tag | What it checks |
+|-----------|-----------|----------------|
+| `hostkey_test.go` | None | `--hostkey` parsing and key generation |
+| `ciphersuite_test.go` | None | Every CLI ciphersuite can generate a host key |
+| `factory_test.go` | None | `--hostpubkeys` is rejected as not implemented |
+| `cli_test.go` | `integration` | The `participant` command and its flags |
+
+To test failures, the tests pass a mock `HostKey` with failing calls, a random source that fails, or a group that fails to serialize.
+
+**CI.** The `test`, `fips` and `integration-test` jobs run the tests that have no build tag. Only `integration-test` runs `cli_test.go`. No CI job sets the `pkcs11` tag, so the tests in `test/integration/pkcs11` do not run in CI.
+
+**Gaps**
+
+- No test uses a hardware-backed `HostKey`. The PKCS#11 tests are a scaffold: every test that needs a key or a DKG is skipped, also when you run it locally.
+- There are no fixed test vectors for host key signatures or share encryption.
+- No test makes `SoftwareHostKey` return `ErrHostKeySignFailed`. Only a mock returns it.
+- No test calls `output.ZeroizeWithGroup`.
+
+See [DKG test strategy](../dkg/engineering.md#test-strategy) for the other tests in the package.

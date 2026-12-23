@@ -31,7 +31,7 @@ func findPeers(ctx context.Context, bootstrap, sessionID string) ([]peer.AddrInf
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = h.Close() }()
+	defer func() { _ = h.Close() }() // also stops the advertisement
 
 	d := h.Discovery()
 	if err := d.AdvertiseSession(ctx, sessionID); err != nil {
@@ -41,7 +41,7 @@ func findPeers(ctx context.Context, bootstrap, sessionID string) ([]peer.AddrInf
 }
 ```
 
-`libp2p` is `github.com/jeremyhahn/go-frostdkg/pkg/transport/libp2p`. `peer` is `github.com/libp2p/go-libp2p/core/peer`.
+The package clause and imports are left out. `context` is from the standard library. `libp2p` is `github.com/jeremyhahn/go-frostdkg/pkg/transport/libp2p`. `peer` is `github.com/libp2p/go-libp2p/core/peer`.
 
 To use a host you already have, call `NewDiscoveryService(dkgHost.Host(), cfg)` and then `Start(ctx)`.
 

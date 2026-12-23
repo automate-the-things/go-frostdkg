@@ -51,6 +51,8 @@ The Schnorr challenge is `H3(R || public_key || message)`. This is not EdDSA or 
 
 ## Software host key
 
+In this fragment, `cs` is the ciphersuite and `secretKey` holds the raw key bytes. Check each `err` before you use the key.
+
 ```go
 newKey, err := dkg.GenerateSoftwareHostKey(cs)            // new key
 existingKey, err := dkg.NewSoftwareHostKey(cs, secretKey) // existing key
@@ -80,6 +82,8 @@ The caller must pass 32 fresh, secret bytes from `crypto/rand` as `random` to ea
 This example runs all parties in one process. In a real deployment each participant holds only its own host key.
 
 ```go
+package example
+
 import (
 	"crypto/rand"
 
@@ -165,7 +169,7 @@ Use an output only after the finalize step succeeds. It holds `SecretShare`, `Th
 | `ErrHostKeyZeroized` | The software key was already zeroized |
 | `ErrHostKeyECDHFailed` | ECDH failed, for example on an invalid public key |
 | `ErrHostKeySignFailed` | Signing failed |
-| `ErrFROSTDKGDecryptionFailed` | Share decryption failed: wrong data length, an invalid share scalar or, in `WithHostKey` functions, an invalid nonce or any `ECDH` error |
+| `ErrFROSTDKGDecryptionFailed` | Share decryption failed: wrong data length, an invalid share scalar or, in the `WithHostKey` step 2, an invalid nonce or any `ECDH` error. Step 1 returns `ECDH` errors unchanged |
 | `ErrFROSTDKGShareVerificationFailed` | The summed share does not match the commitments; the sender is not named |
 
 ## CLI

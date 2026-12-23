@@ -364,6 +364,235 @@ A submit `status` is `received` or `complete`. `waiting_for` is the number of mi
 | 1005 | `ErrorCodeTimeout` | Defined, not sent |
 | 1006 | `ErrorCodeInternal` | Defined, not sent |
 
+## Optional libp2p components
+
+These types are in `pkg/transport/libp2p`. All are off by default, and none runs a DKG. To switch them on, see [Optional libp2p components](engineering.md#optional-libp2p-components). Peer discovery has its [own page](../peer-discovery/engineering.md).
+
+"Not used" in a table means that the field is accepted but no code acts on its value.
+
+### Host options
+
+`NewHost(ctx, *HostConfig) (*DKGHost, error)` reads these `HostConfig` fields:
+
+| Field | Type | Default | Effect |
+|---|---|---|---|
+| `EnableRelay` | `bool` | `false` | Sets the relay client option of go-libp2p. Creates no `RelayManager` |
+| `RelayConfig` | `*RelayConfig` | nil | With `RelayConfig.EnableRelay`, creates and starts a `RelayManager`. If set, `HostConfig.EnableRelay` is ignored |
+| `EnableConnectionPool` | `bool` | `false` | Creates a pool with `DefaultPoolConfig()` |
+| `ConnectionPool` | `*PoolConfig` | nil | Creates a pool with this configuration |
+| `EnableQoS` | `bool` | `false` | Creates a QoS manager with `DefaultQoSConfig()` |
+| `QoS` | `*QoSConfig` | nil | Creates a QoS manager with this configuration |
+| `EnablePubSub`, `PubSubConfig` | `bool`, `*PubSubConfig` | `false`, nil | Not used |
+
+`DefaultHostConfigWithPool()`, `DefaultHostConfigWithQoS()` and `DefaultHostConfigWithRelay()` return a `*HostConfig` with one component on. `DefaultHostConfigFull()` turns on the pool and QoS, but not relay. It and `DefaultHostConfigWithPubSub()` set the PubSub fields, which have no effect.
+
+| `DKGHost` method | Without the component |
+|---|---|
+| `ConnectionPool()`, `QoSManager()`, `RelayManager()` | nil |
+| `HasConnectionPool()`, `HasQoS()`, `HasRelay()` | `false` |
+| `GetRelayAddresses()` | nil |
+| `ConnectionPoolStats()`, `QoSStats()` | Zero values |
+| `TagSession`, `UntagSession`, `RecordActivity` | Do nothing. `TagSession` returns nil |
+| `AllowIncoming`, `AllowOutgoing`, `WaitIncoming`, `WaitOutgoing` | Return nil |
+| `EnqueueMessage` | Returns nil and discards the message |
+
+`DKGHost.Close()` also closes the pool, the QoS manager and the relay manager that `NewHost` created.
+
+### Circuit relay
+
+| Function | Returns |
+|---|---|
+| `NewRelayManager(h host.Host, *RelayConfig)` | `(*RelayManager, error)`, not started. nil configuration means the defaults, with relay off. Writes defaults into zero fields of your configuration |
+| `NewRelayEnabledHost(ctx, *HostConfig, *RelayConfig)` | `(*DKGHost, *RelayManager, error)`, with the manager started |
+| `NewHostWithRelayOptions(ctx, *HostConfig, *RelayConfig)` | `(*DKGHost, error)`, without a manager |
+| `BuildRelayHostOptions(*RelayConfig)` | `[]libp2p.Option`: relay client, hole punching and, if set, relay service. nil unless `EnableRelay` is set |
+
+`NewRelayEnabledHost` and `NewHostWithRelayOptions` read only `ListenAddrs`, `PrivateKey`, `EnableNoise` and `EnableTLS` from `HostConfig`.
+
+| `RelayConfig` field | `DefaultRelayConfig()` | Meaning |
+|---|---|---|
+| `EnableRelay` | `false` | Use relays, and allow hole punching |
+| `EnableRelayService` | `false` | Act as a relay for others. The host options also need `EnableRelay` |
+| `StaticRelays` | nil | Relay multiaddresses, each ending in `/p2p/<peer-id>` |
+| `RelayHopLimit` | 1 | Not used |
+| `ReservationTTL` | 1 h | How long this side treats a reservation as valid |
+| `ReservationRefreshInterval` | 45 min | How often to look for reservations to renew |
+| `MaxReservations` | 3 | Limit for reservations with static relays. `ReserveRelay` does not check it |
+| `EnableAutoRelay` | `false` | Not used |
+| `RelayServiceConfig` | nil | Limits of the relay service. nil means `DefaultRelayServiceConfig()` |
+
+The constants `DefaultRelayHopLimit`, `DefaultReservationTTL`, `DefaultReservationRefreshInterval` and `DefaultMaxReservations` hold these numbers.
+
+| `RelayServiceConfig` field | `DefaultRelayServiceConfig()` |
+|---|---|
+| `MaxReservations` | 128 |
+| `MaxCircuits` | 16 |
+| `MaxReservationsPerPeer` | 4 |
+| `MaxReservationsPerIP` | 8 |
+| `ReservationTTL` | 1 h |
+| `MaxDuration` | 2 min per relayed connection |
+| `MaxData` | 128 KiB per relayed connection |
+
+If you pass your own `RelayServiceConfig`, set every field. Zero fields are not replaced by defaults.
+
+| `RelayManager` method | Result |
+|---|---|
+| `Start(ctx) error`, `Stop(ctx) error` | `ErrRelayAlreadyStarted`, `ErrRelayAlreadyStopped` or `ErrRelayNotStarted` if called in the wrong order. A second `Stop` returns nil |
+| `ReserveRelay(ctx, peer.AddrInfo)` | `(*RelayReservation, error)`. `ErrRelayNotEnabled`, `ErrRelayNotStarted`, or a `RelayError` if it cannot connect or reserve |
+| `RefreshReservation(ctx, peer.ID)` | `(*RelayReservation, error)`. `ErrNoRelaysAvailable` if there is no reservation with that relay. Otherwise as `ReserveRelay` |
+| `RemoveReservation(peer.ID)` | Forgets the reservation on this side only |
+| `GetActiveReservations()` | `[]*RelayReservation` that have not expired |
+| `GetRelayAddresses()` | `[]multiaddr.Multiaddr` from the last reservation change |
+| `IsRelayEnabled()`, `IsRelayServiceEnabled()` | The configuration flags |
+
+`RelayReservation` has `RelayPeerID`, `RelayAddrs`, `Expiry` and `Reservation`, and the methods `IsExpired()` and `TTL()`. `RelayError` has `Op`, `PeerID`, `Address` and `Wrapped`. `NewRelayManager` returns `ErrRelayNotEnabled` for a nil host, and a `RelayError` for an invalid static relay address.
+
+### Connection pool
+
+`NewConnectionPool(*PoolConfig)` and `NewConnectionPoolWithOptions(...PoolConfigOption)` return `(*ConnectionPool, error)`. nil configuration means the defaults. The error is `ErrInvalidPoolConfig`, or a `PoolError` if a go-libp2p manager cannot be created.
+
+| `PoolConfig` field | `DefaultPoolConfig()` | Option | Meaning |
+|---|---|---|---|
+| `LowWatermark` | 64 | `WithLowWatermark` | Trimming stops at about this many connections |
+| `HighWatermark` | 128 | `WithHighWatermark` | Trimming starts above this. Also the limit for tracked peers |
+| `MaxConnectionsPerPeer` | 4 | `WithMaxConnectionsPerPeer` | Not used, but must be at least 1 |
+| `MaxStreamsPerConnection` | 256 | `WithMaxStreamsPerConnection` | Limit for `RecordStreamOpen`, counted per peer. Also sets the go-libp2p resource limits |
+| `GracePeriod` | 30 s | `WithGracePeriod` | A new connection is not trimmed during this time |
+| `IdleTimeout` | 5 min | `WithIdleTimeout` | After this, an idle peer is no longer tracked. Its connection stays open |
+| `HealthCheckInterval` | 30 s | `WithHealthCheckInterval` | How often idle peers are counted as health check failures. 0 turns this off |
+| `EnablePriorityTagging` | `true` | `WithPriorityTagging` | If `false`, `TagSession` and `UntagSession` do nothing |
+| `CleanupInterval` | 1 min | `WithCleanupInterval` | How often idle peers are removed. Must be positive |
+
+`Validate` returns `ErrInvalidPoolConfig` if a watermark, connection or stream limit is below 1, if `HighWatermark` is below `LowWatermark`, or if one of the other durations is negative.
+
+| `ConnectionPool` method | Result |
+|---|---|
+| `LibP2POptions()`, `ConnManager()`, `ResourceManager()` | What a go-libp2p host needs to apply the limits |
+| `Notifiee()` | A `network.Notifiee` that tracks connects and disconnects |
+| `TrackConnection(peer.ID) error` | `ErrPoolClosed`, or `ErrConnectionLimitReached` when `HighWatermark` peers are tracked |
+| `UntrackConnection(peer.ID)`, `RecordActivity(peer.ID)`, `RecordStreamClose(peer.ID)` | No result |
+| `RecordStreamOpen(peer.ID) error` | `ErrPoolClosed`, `ErrPeerNotTracked` or `ErrStreamLimitReached` |
+| `TagSession(peer.ID, sessionID string, SessionPriority) error` | `ErrPoolClosed` or `ErrPeerNotTracked` |
+| `UntagSession(peer.ID, sessionID string)` | No result |
+| `ShouldReuseConnection(peer.ID) bool` | `true` if the peer is tracked, not idle and below the stream limit |
+| `GetPeerPriority(peer.ID)`, `GetPeerStreamCount(peer.ID)` | `SessionPriorityNormal` and 0 for an unknown peer |
+| `Stats()` | `PoolStats`: `ActivePeers`, `TotalConnections`, `ReuseCount`, `TrimmedConnections`, `HealthCheckFailures` |
+| `Close() error` | A `PoolError` if shutdown fails. A second call returns nil |
+
+`SessionPriority` is `SessionPriorityLow`, `SessionPriorityNormal`, `SessionPriorityHigh` or `SessionPriorityCritical`. A critical peer is never trimmed. `TrimmedConnections` counts peers removed for being idle, not closed connections. `PoolError` has `Op`, `Peer` and `Err`.
+
+### Quality of service
+
+`NewQoSManager(*QoSConfig)` returns `(*QoSManager, error)`. nil configuration means the defaults.
+
+| `QoSConfig` field | `DefaultQoSConfig()` | Meaning |
+|---|---|---|
+| `MaxBandwidthIn`, `MaxBandwidthOut` | 0 | Bytes per second for all peers. 0 means no limit |
+| `MaxPeerBandwidth` | 0 | Bytes per second for each peer and direction. 0 means no limit |
+| `BurstSize` | 64 KiB | Largest size that one call can pass while a limit is set. 0 means the same number as the limit |
+| `EnablePrioritization` | `true` | If `false`, every queued message has normal priority |
+| `QueueSize` | 1000 | Queued messages. 0 rejects every message |
+| `BackpressureTimeout` | 5 s | Limit for the `Wait` methods. 0 means 5 s |
+
+`Validate` returns `ErrInvalidQoSConfig` if a field other than `BackpressureTimeout` is negative.
+
+| `QoSManager` method | Result |
+|---|---|
+| `AllowIncoming`, `AllowOutgoing` `(ctx, peer.ID, size int) error` | Answer at once: `ErrBandwidthExceeded` or `ErrPeerBandwidthExceeded` |
+| `WaitIncoming`, `WaitOutgoing` `(ctx, peer.ID, size int) error` | Wait for capacity: `ErrBackpressureTimeout`, or `context.Canceled`. The timeout error comes at once if the wait would be too long or `size` is above the burst |
+| `EnqueueMessage(data []byte, peer.ID, transport.MessageType) error` | `ErrQueueFull` when `QueueSize` messages wait |
+| `DequeueMessage(ctx)` | `(*QueuedMessage, error)`. Blocks while the queue is empty |
+| `TryDequeueMessage()` | `*QueuedMessage`, or nil if the queue is empty |
+| `SetGlobalInLimit(int64)`, `SetGlobalOutLimit(int64)` | Change a global limit. 0 or less removes it |
+| `Stats()`, `QueueLength()`, `ResetStats()` | `QoSStats`: `TotalBytesIn`, `TotalBytesOut`, `DroppedMessages`, `QueueLength`, `PeerCount` |
+| `PeerStats(peer.ID)` | `(PeerQoSStats, bool)`: `BytesIn`, `BytesOut`. Filled only if `MaxPeerBandwidth` is set |
+| `RemovePeer(peer.ID)` | Deletes the limits and counters of a peer |
+| `Close() error`, `IsClosed()` | A second `Close` returns `ErrQoSManagerClosed` |
+
+After `Close`, the `Allow`, `Wait`, `EnqueueMessage` and `DequeueMessage` methods also return `ErrQoSManagerClosed`.
+
+`QueuedMessage` has `Data`, `PeerID`, `Priority` and `Timestamp`. The highest priority leaves the queue first, then the oldest message:
+
+| `MessagePriorityLevel` | Message types |
+|---|---|
+| `MsgPriorityCritical` | `MsgTypeSessionInfo`, `MsgTypeError` |
+| `MsgPriorityHigh` | `MsgTypeRound1`, `MsgTypeRound1Agg`, `MsgTypeRound2`, `MsgTypeRound2Agg`, `MsgTypeCertEqSign`, `MsgTypeCertificate` |
+| `MsgPriorityNormal` | `MsgTypeJoin`, `MsgTypeComplete` |
+| `MsgPriorityLow` | Any other value |
+
+### GossipSub
+
+`NewPubSubManager(ctx, *DKGHost, *PubSubConfig)` returns `(*PubSubManager, error)`. It returns `ErrPubSubNilHost` for a nil host, or a `PubSubError`. nil configuration means the defaults. The topic of a session is `TopicPrefix` (`/frost-dkg/session/`) and the session ID.
+
+| `PubSubConfig` field | `DefaultPubSubConfig()` | Meaning |
+|---|---|---|
+| `MaxMessageSize` | 1 MiB | Limit for a published message. 0 rejects every message that is not empty |
+| `EnableAcknowledgments` | `false` | See `PublishWithAck` |
+| `ValidateMessages` | `true` | Validates nothing |
+| `EnableGossipSub` | `true` | Not used: the manager always uses GossipSub |
+| `HeartbeatInterval` | 1 s | Not used: the library default applies |
+| `MessageBufferSize` | 256 | Not used |
+| `AckTimeout` | 10 s | Not used: `PublishWithAck` takes a timeout |
+
+The constants `DefaultMaxMessageSize`, `DefaultHeartbeatInterval`, `DefaultMessageBufferSize` and `DefaultAckTimeout` hold these values.
+
+| `PubSubManager` method | Result |
+|---|---|
+| `JoinSession(ctx, sessionID)` | `(*SessionSubscription, error)`. `ErrPubSubInvalidSessionID` if the ID is empty, `ErrPubSubTopicExists` if already joined |
+| `LeaveSession(sessionID) error` | `ErrPubSubTopicNotFound` if not joined |
+| `Publish(ctx, sessionID, data) error` | `ErrPubSubInvalidMessage` for nil data, `ErrPubSubMessageTooLarge`, `ErrPubSubTopicNotFound` |
+| `PublishTargeted(ctx, sessionID, data, peer.ID) error` | Publishes a JSON `TargetedMessage` to every subscriber. Also `ErrPubSubInvalidPeer` for an empty peer ID |
+| `PublishWithAck(ctx, sessionID, data, msgID, timeout) error` | With acknowledgments off, the same as `Publish`. With them on, publishes a JSON `AckMessage`, waits for `timeout` and returns nil. No code sends or receives acknowledgments |
+| `BroadcastEnvelope(ctx, sessionID, *transport.Envelope) error` | Publishes the envelope as JSON. `ErrPubSubInvalidMessage` for nil |
+| `ReceiveEnvelope(ctx, sessionID)` | `(*transport.Envelope, error)`. `ErrPubSubTopicNotFound`, or a `PubSubError` if the read or the decoding fails |
+| `HasSession(sessionID)`, `Sessions()`, `SessionPeers(sessionID)` | `bool`, `[]string`, `[]peer.ID` |
+| `Close() error` | Leaves all sessions. A second call returns nil |
+
+After `Close`, the join, leave, publish, broadcast and receive methods return `ErrPubSubClosed`.
+
+`SessionSubscription` has `Next(ctx)`, which returns the raw GossipSub message, and `Cancel()`. `TargetedMessage` has the JSON keys `target` and `data`, and `AckMessage` has `message_id` and `data`. `PubSubError` has `Op`, `SessionID` and `Err`.
+
+### Metrics
+
+`NewMetricsCollector(*MetricsConfig)` returns `(*MetricsCollector, error)`. nil configuration means the defaults. It returns a `MetricsError` if a metric cannot be registered.
+
+| `MetricsConfig` field | `DefaultMetricsConfig()` | Meaning |
+|---|---|---|
+| `Enabled` | `true` | If `false`, the record methods do nothing and `Registry()` returns nil |
+| `Namespace` | `frost_dkg` | First part of each metric name. Empty means the default |
+| `Subsystem` | `libp2p` | Second part of each metric name. Empty means the default |
+| `HTTPEnabled` | `false` | Lets `StartHTTPServer` open an endpoint |
+| `HTTPAddr` | empty | Listen address. Required if `HTTPEnabled` is set, else `ErrMetricsInvalidConfig` |
+| `HTTPPath` | `/metrics` | Path of the endpoint. Must start with `/`. Empty means the default |
+| `HistogramBuckets` | 0.0001, 0.0005, 0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1 | Buckets for message latency, in seconds. nil means the default |
+| `RoundDurationBuckets` | 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120 | Buckets for round duration, in seconds. nil means the default |
+
+With the default namespace and subsystem, the metrics are:
+
+| Metric | Type | Labels | Changed by |
+|---|---|---|---|
+| `frost_dkg_libp2p_messages_total` | counter | `type`, `direction` (`sent`, `received`) | `RecordMessageSent`, `RecordMessageReceived` `(msgType string, sizeBytes int)` |
+| `frost_dkg_libp2p_bandwidth_bytes` | counter | `direction` (`in`, `out`) | The same two methods |
+| `frost_dkg_libp2p_connections_total` | counter | `status` (`opened`, `closed`, `failed`) | `RecordConnectionOpened()`, `RecordConnectionClosed()`, `RecordConnectionFailed()` |
+| `frost_dkg_libp2p_errors_total` | counter | `type` | `RecordError(errorType string)` |
+| `frost_dkg_libp2p_active_sessions` | gauge | none | `SessionStarted()`, `SessionEnded()`, `SetActiveSessions(int64)` |
+| `frost_dkg_libp2p_connected_peers` | gauge | none | `RecordConnectionOpened()`, `RecordConnectionClosed()`, `SetConnectedPeers(int64)` |
+| `frost_dkg_libp2p_message_latency_seconds` | histogram | `type` | `RecordMessageLatency(msgType string, time.Duration)`, or `NewMessageTimer(msgType)` and `Stop()` |
+| `frost_dkg_libp2p_round_duration_seconds` | histogram | `round` | `RecordRoundDuration(round string, time.Duration)`, or `NewRoundTimer(round)` and `Stop()` |
+
+The caller chooses the values of `type` and `round`.
+
+| Other `MetricsCollector` method | Result |
+|---|---|
+| `Registry()` | The collector's own `*prometheus.Registry`. Nothing goes to the global registry |
+| `StartHTTPServer(ctx) error` | `ErrMetricsAlreadyStarted` if it runs. nil if the endpoint is off. A failure to listen is not returned |
+| `StopHTTPServer(ctx) error` | A `MetricsError` if shutdown fails |
+| `HTTPServerRunning()`, `Enabled()` | `bool` |
+| `GetActiveSessions()`, `GetConnectedPeers()` | `int64` |
+| `Reset()` | Clears all values |
+
+`MetricsError` has `Op` and `Err`.
+
 ## Exported errors
 
 ### `pkg/transport`
@@ -449,7 +678,7 @@ These values are separate from the ones in `pkg/transport`, also where the names
 
 ### `pkg/transport/libp2p`
 
-These belong to the [optional components](../../pkg/transport/libp2p/README.md#optional-components). The DKG coordinator and participant do not return them, with one exception: their constructors can return a wrapped `ErrInvalidPoolConfig` or `ErrInvalidQoSConfig` if `HostConfig` turns on the pool or QoS with invalid settings.
+These belong to the [optional components](#optional-libp2p-components). The DKG coordinator and participant do not return them, with one exception: their constructors can return a wrapped `ErrInvalidPoolConfig`, `ErrInvalidQoSConfig`, `PoolError` or `RelayError` if `HostConfig` turns on the pool, QoS or relay and it cannot be set up.
 
 These are reserved: `ErrPeerConnectionLimitReached`, `ErrHealthCheckFailed`, `ErrNoBootstrapPeers`, `ErrInvalidRendezvous`, `ErrAdvertiseFailed`, `ErrMetricsNotStarted`, `ErrMetricsRegistrationFailed`, `ErrMetricsServerShutdown`, `ErrPubSubAckTimeout`, `ErrRelayConnectionFailed`, `ErrRelayReservationFailed`, `ErrRelayReservationExpired`, `ErrInvalidRelayAddress` and `ErrRelayHopLimitExceeded`.
 

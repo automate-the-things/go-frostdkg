@@ -229,7 +229,7 @@ Where file-based TLS is on, the minimum and maximum version is TLS 1.3. A CA on 
 - The host starts listening in the constructor. Call `Stop` or `Disconnect` even if you never start or connect it.
 - `WaitForParticipants` accepts only the session's full participant count.
 
-The coordinator and participant do not use [DHT discovery](../peer-discovery/engineering.md). See the [libp2p package](../../pkg/transport/libp2p/README.md) for host options.
+The coordinator and participant do not use [DHT discovery](../peer-discovery/engineering.md). For relay, pooling, QoS, GossipSub and metrics, see [Optional libp2p components](#optional-libp2p-components). See the [libp2p package](../../pkg/transport/libp2p/README.md) for host options.
 
 ### MCP
 
@@ -238,6 +238,130 @@ The coordinator and participant do not use [DHT discovery](../peer-discovery/eng
 ### Memory
 
 `NewMemoryCoordinator(sessionID, sessionCfg)`, `NewMemoryParticipant(id)`. Call `SetCoordinator` before `Connect`. Both sides must be in one process. Use it only in tests.
+
+## Optional libp2p components
+
+Package `pkg/transport/libp2p` has five more components, and [peer discovery](../peer-discovery/engineering.md). You use them from Go code. The CLI has no flags for them, and none of them makes `RunDKG` work. Fields, defaults, methods and metric names are in the [API reference](api.md#optional-libp2p-components).
+
+| Component | Default | How to switch it on | Used by the libp2p coordinator and participant |
+|---|---|---|---|
+| Circuit relay | No relay manager | `HostConfig.RelayConfig` with `EnableRelay`, or `NewRelayEnabledHost` | Only at host level, if you pass a `HostConfig` with it. They do not join over a limited relayed connection |
+| Connection pool | Off | `HostConfig.EnableConnectionPool` or `HostConfig.ConnectionPool` | Only at host level, if you pass a `HostConfig` with it. They do not tag peers or record streams |
+| QoS | Off | `HostConfig.EnableQoS` or `HostConfig.QoS` | **No.** The manager is created, but no DKG message passes through it |
+| GossipSub | Not created | `NewPubSubManager` on your own host | **No** |
+| Metrics | Not created | `NewMetricsCollector` | **No.** Every value stays at zero until your code records it |
+
+- `NewP2PCoordinator` and `NewP2PParticipant` accept a `HostConfig`. The `...FromTransportConfig` variants do not, so all of these stay off there.
+- The coordinator and participant do not expose their host. To call the pool, QoS, relay or GossipSub methods, create your own host with `NewHost`.
+- Start from the `Default...Config()` functions and change fields. In a configuration that you build yourself, a zero field can mean "reject everything".
+
+This creates a host with a relay, a pool and a limit for each peer:
+
+```go
+func newHost(ctx context.Context, relayAddr string) (*libp2p.DKGHost, error) {
+	relay := libp2p.DefaultRelayConfig()
+	relay.EnableRelay = true
+	relay.StaticRelays = []string{relayAddr} // ends in /p2p/<peer-id>
+	relay.ReservationRefreshInterval = 10 * time.Minute
+
+	qos := libp2p.DefaultQoSConfig()
+	qos.MaxPeerBandwidth = 1 << 20 // bytes per second
+
+	cfg := libp2p.DefaultHostConfig()
+	cfg.RelayConfig = relay
+	cfg.EnableConnectionPool = true
+	cfg.QoS = qos
+	return libp2p.NewHost(ctx, cfg)
+}
+```
+
+`ctx` must live as long as the host: the relay manager stops its work when `ctx` ends. `DKGHost.Close()` stops all three components.
+
+### Circuit relay
+
+A relay lets a peer behind NAT accept connections. You need a relay that both peers can reach: this package does not find one.
+
+- **What `EnableRelay` in `HostConfig` does.** Little: go-libp2p enables its relay client by default. Only `RelayConfig` adds static relays, reservations and hole punching.
+- **Static relays.** The manager reserves a slot with each one in the background, up to `MaxReservations`, and tries again every 30 seconds. Failures are not reported. Check `GetActiveReservations()`.
+- **Set the refresh interval.** The manager renews a reservation only when less than a fifth of `ReservationTTL` is left. With the defaults, the check after 45 minutes finds about 15 minutes left and renews nothing, and the reservation expires before the next check. Use an interval below a fifth of the TTL, such as 10 minutes for 1 hour. Do not set a TTL above the one the relay grants.
+- **Address.** `GetRelayAddresses()` returns addresses of the relay. Others reach your host at `<relay-address>/p2p-circuit/p2p/<your-peer-id>`. `Address()` of the coordinator does not include it.
+- **Limited connections.** A relay with a time or data limit, which includes this package's relay service, gives a limited connection. `P2PParticipant.Connect` opens its stream without allowing such a connection. It succeeds only if hole punching creates a direct one in time.
+- **Run a relay.** Set both `EnableRelay` and `EnableRelayService` on a host that others can reach.
+- **`NewRelayEnabledHost`** returns the manager separately. Call `Stop` on it before you close the host. It ignores the pool, QoS and TLS file fields of `HostConfig`.
+
+A stopped manager cannot start again. Call `Start` before `Stop`: after an early `Stop`, later calls to `Stop` do nothing.
+
+### Connection pool
+
+The pool does two separate things:
+
+1. **It sets limits on the host.** go-libp2p closes the lowest-priority connections above `HighWatermark`, and applies resource limits. This also works for a coordinator or participant.
+2. **It keeps counts for your code.** `NewHost` registers connects and disconnects. Your code calls `TagSession`, `RecordActivity`, `RecordStreamOpen` and `RecordStreamClose`. These counts do not open, close or reuse a connection.
+
+- Tag a peer after it connects, else `TagSession` returns `ErrPeerNotTracked`. `SessionPriorityCritical` protects the peer from trimming. Call `UntagSession` when the session ends.
+- A connection above `HighWatermark` can exist without being tracked.
+- For a coordinator, set `HighWatermark` above the number of participants. The coordinator does not protect their connections.
+- Without `NewHost`, pass `LibP2POptions()` to go-libp2p, register `Notifiee()` on the network, and call `Close()` yourself.
+
+### QoS
+
+`QoSManager` is a rate limiter and a queue. It sends and receives nothing.
+
+- **Bandwidth.** All limits are off by default, also after `EnableQoS`. Set at least one. Call `AllowOutgoing` or `WaitOutgoing` before you send, and `AllowIncoming` or `WaitIncoming` when you receive. `Allow` answers at once, and `Wait` blocks for at most `BackpressureTimeout`.
+- **Burst.** While a limit is set, a message larger than `BurstSize` always fails. The default is 64 KiB, so raise it to your largest message.
+- **Priority.** `EnqueueMessage` sorts by message type. Your code must call `DequeueMessage` in a loop and send the result. The queue does not check bandwidth.
+- **Check that QoS is on.** `DKGHost.EnqueueMessage` returns nil and discards the message if the host has no QoS manager. Test `HasQoS()` first.
+- **Clean up.** Call `RemovePeer` when a peer disconnects. The host does not do this.
+
+### GossipSub
+
+`NewPubSubManager` needs a `DKGHost` that your code created, because `HostConfig.EnablePubSub` has no effect:
+
+```go
+func broadcast(ctx context.Context, h *libp2p.DKGHost, sessionID string, env *transport.Envelope) error {
+	ps, err := libp2p.NewPubSubManager(ctx, h, libp2p.DefaultPubSubConfig())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = ps.Close() }()
+
+	if _, err := ps.JoinSession(ctx, sessionID); err != nil {
+		return err
+	}
+	return ps.BroadcastEnvelope(ctx, sessionID, env)
+}
+```
+
+In a real program, create one manager for each host and keep it. Peers must be connected and subscribed before you publish: a nil error does not mean that anyone received the message. Connect the hosts yourself, and check `SessionPeers`.
+
+- **Every subscriber gets every message**, also with `PublishTargeted`. Never publish secret data.
+- You also receive your own messages. A slow reader loses messages.
+- `PublishWithAck` does not confirm delivery. With acknowledgments on, it waits for the full timeout and returns nil.
+- GossipSub has its own limit of 1 MiB, so a larger `MaxMessageSize` does not help. JSON makes byte fields about a third larger.
+- `Close()` leaves the sessions. GossipSub itself stops when the `ctx` of `NewPubSubManager` ends.
+
+### Metrics
+
+No transport calls the collector. Create it and call its record methods from your own code:
+
+```go
+func startMetrics(ctx context.Context) (*libp2p.MetricsCollector, error) {
+	cfg := libp2p.DefaultMetricsConfig()
+	cfg.HTTPEnabled = true
+	cfg.HTTPAddr = "127.0.0.1:9090"
+
+	mc, err := libp2p.NewMetricsCollector(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return mc, mc.StartHTTPServer(ctx)
+}
+```
+
+- The endpoint is off by default. Bind it to a loopback or private address.
+- `StartHTTPServer` returns before the server listens and does not report a failure. If the port is taken, `HTTPServerRunning()` becomes `false`. The end of `ctx` does not stop the server: call `StopHTTPServer`.
+- To use your own endpoint, leave `HTTPEnabled` off and serve `Registry()`.
+- Keep label values to a small fixed set, such as message type names. Do not use session or peer IDs.
 
 ## Security
 
@@ -264,7 +388,7 @@ The shared sentinels are in `pkg/transport/errors.go`. The `tls` and `libp2p` pa
 
 ## Persistence and observability
 
-Sessions live in memory and end with the coordinator. Nothing is written to disk except the Unix socket file. Only the gRPC and HTTP servers use `Config.Logger`. libp2p has a separate [metrics collector](../../pkg/transport/libp2p/README.md#optional-components) that no transport feeds.
+Sessions live in memory and end with the coordinator. Nothing is written to disk except the Unix socket file. Only the gRPC and HTTP servers use `Config.Logger`. libp2p has a separate [metrics collector](#metrics) that no transport feeds.
 
 ## Tests
 

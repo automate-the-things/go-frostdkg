@@ -49,7 +49,7 @@ func join(ctx context.Context) error {
 
 ## Optional components
 
-The coordinator and participant do not send DKG messages through these. Create and call them yourself.
+All are off by default. The coordinator and participant do not send DKG messages through them. For setup and limits, see [Optional libp2p components](../../../docs/dkg-transports/engineering.md#optional-libp2p-components). For fields, defaults, errors and metric names, see the [API reference](../../../docs/dkg-transports/api.md#optional-libp2p-components).
 
 | Component | Constructor | Purpose |
 |---|---|---|
@@ -62,7 +62,7 @@ The coordinator and participant do not send DKG messages through these. Create a
 
 Each configuration type has a `Default...Config()` function.
 
-`HostConfig` can also turn on the pool (`EnableConnectionPool`), QoS (`EnableQoS`) and relay (`EnableRelay`, `RelayConfig`) for a host. `NewHost` ignores `EnablePubSub` and `PubSubConfig`: call `NewPubSubManager` instead.
+`HostConfig` can also turn on the pool (`EnableConnectionPool`, `ConnectionPool`), QoS (`EnableQoS`, `QoS`) and relay (`RelayConfig`) for a host. The pool limits and relay reservations then apply to that host. QoS does nothing until your code calls it. `NewHost` ignores `EnablePubSub` and `PubSubConfig`: call `NewPubSubManager` instead.
 
 ## Tests
 

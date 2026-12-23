@@ -41,7 +41,7 @@ Accepted by every command. None is required.
 |------|------|---------|-------------|
 | `--config` | string | empty | Config file path. See [Configuration](#configuration) |
 | `--protocol` | string | `grpc` | `grpc`, `http`, `quic`, `unix` or `libp2p` |
-| `--codec` | string | `json` | `json`, `msgpack` or `cbor`. Must match on both sides. `libp2p` ignores it and uses JSON |
+| `--codec` | string | `json` | `json`, `msgpack` or `cbor`. Must match on both sides, except over `http`, where the server follows the client. `libp2p` ignores it and uses JSON |
 | `--ciphersuite` | string | `FROST-ED25519-SHA512-v1` | See [Ciphersuites](#ciphersuites) |
 | `--tls-cert` | string | empty | TLS certificate file (PEM) |
 | `--tls-key` | string | empty | TLS private key file (PEM) |

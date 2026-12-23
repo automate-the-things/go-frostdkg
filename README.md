@@ -41,7 +41,7 @@ Messaging, in `pkg/transport`:
 libp2p options, for Go code only. The CLI does not use them:
 
 - **Peer discovery**: find sessions, coordinators and peers through a DHT. Off by default.
-- **Relay**: circuit relay for a host. Off by default.
+- **Relay**: circuit relay reservations and a relay service for a host. Off by default.
 - **Connection pool**: connection pooling for a host. Off by default.
 - **QoS**: bandwidth and priority control for a host. Off by default.
 - **PubSub**: a GossipSub manager that your code creates.
@@ -69,8 +69,10 @@ You need Go 1.27.5 or later. The CLI build also needs Git and Make.
 Library, from inside your Go module:
 
 ```bash
-go get github.com/jeremyhahn/go-frostdkg
+go get github.com/jeremyhahn/go-frostdkg/pkg/dkg@main
 ```
+
+The quick start needs `@main`. The release `v0.3.0-alpha` does not have `CiphersuiteByID`.
 
 CLI:
 
@@ -244,7 +246,7 @@ frostdkg participant --insecure --coordinator localhost:9000 --id 0 \
 The participant joins, then exits with this error and does not write `participant0.json`:
 
 ```
-DKG execution failed: transport: DKG is not implemented for this transport
+Error: DKG execution failed: transport: DKG is not implemented for this transport
 ```
 
 The coordinator keeps waiting until its timeout (300 seconds by default) or until you press Ctrl+C.
@@ -364,12 +366,16 @@ docs/               Documentation
 - [Documentation index](docs/README.md)
 - [User guide](docs/dkg/user.md)
 - [CLI reference](docs/dkg/cli.md)
+- [DKG API](docs/dkg/api.md)
 - [DKG engineering](docs/dkg/engineering.md)
+- [Transport user guide](docs/dkg-transports/user.md)
 - [Transport API](docs/dkg-transports/api.md)
 - [Transport engineering](docs/dkg-transports/engineering.md)
 - [Peer discovery](docs/peer-discovery/engineering.md)
 - [CertEq](docs/certeq/engineering.md)
 - [Host keys](docs/host-keys/engineering.md)
+- [Installing a release](docs/release-artifacts/user.md)
+- [FIPS build](docs/fips-build/engineering.md)
 - [Architecture](docs/architecture.md)
 - [Security](docs/security.md)
 - [Standards](docs/reference/README.md)

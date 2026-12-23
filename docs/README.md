@@ -20,11 +20,15 @@ The `pkg/dkg` library runs a complete DKG. No network transport does, and neithe
 | [DKG user guide](dkg/user.md) | Getting started |
 | [CLI reference](dkg/cli.md) | `frostdkg` commands and flags |
 | [DKG engineering](dkg/engineering.md) | Calling `pkg/dkg` from Go: protocol, share refresh, share repair and errors |
+| [DKG API](dkg/api.md) | Every exported identifier of `pkg/dkg` |
 | [DKG transports](dkg-transports/engineering.md) | Network transports and what they do today |
+| [DKG transports user guide](dkg-transports/user.md) | Choosing a transport, certificates, and starting or joining a session |
 | [DKG transports API](dkg-transports/api.md) | Go interfaces, wire formats, endpoints and error values |
 | [Peer discovery](peer-discovery/engineering.md) | Finding peers through the libp2p DHT |
 | [CertEq](certeq/engineering.md) | How participants confirm they agree on the result |
 | [Host keys](host-keys/engineering.md) | Share encryption, and host keys held in an HSM or TPM |
+| [Installing a release](release-artifacts/user.md) | Release binaries, the container image and source builds |
+| [FIPS build](fips-build/engineering.md) | Building with the Go FIPS 140-3 module |
 
 ## Package READMEs
 

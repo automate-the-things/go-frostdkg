@@ -34,7 +34,7 @@ See `example_test.go` for more.
 
 ## What the tests cover
 
-- The tests in this package check that the files parse and are consistent. They do no cryptography.
+- The tests in this package check that the files parse and hold the expected fields and counts. They do no cryptography.
 - `pkg/dkg/dkg_testvector_test.go` checks the DKG code against the Ed25519, P-256, ristretto255 and secp256k1 vectors. It does not use the Ed448 vectors.
 
 ```bash

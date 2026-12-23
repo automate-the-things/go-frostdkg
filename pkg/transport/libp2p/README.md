@@ -43,7 +43,7 @@ func join(ctx context.Context) error {
 
 ## Addresses
 
-`ListenMultiaddr` turns a coordinator address into a multiaddress. An empty address becomes `/ip4/0.0.0.0/tcp/9000`. It accepts `host:port`, a host, or a multiaddress, and a missing or zero port becomes 9000. `ParticipantListenMultiaddr` keeps port 0, which means a random port.
+`ListenMultiaddr` turns a coordinator address into a multiaddress. An empty address becomes `/ip4/0.0.0.0/tcp/9000`. It accepts `host:port` or a host, where a missing or zero port becomes 9000, or a multiaddress, which it does not change. `ParticipantListenMultiaddr` keeps port 0, which means a random port.
 
 `DefaultHostConfig()` listens on `/ip4/0.0.0.0/tcp/0`, a random port on all IPv4 interfaces.
 

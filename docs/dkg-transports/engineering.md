@@ -3,7 +3,7 @@
 > **Status: NORMATIVE** · Scope: `pkg/transport` and its subpackages · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-A transport connects one coordinator to the participants of a DKG session and carries messages between them.
+A transport connects one coordinator to the participants of a DKG session and carries messages between them. For signatures, wire formats and error values, see the [API and wire reference](api.md).
 
 **No network transport completes a DKG.** On gRPC, Unix sockets, HTTP, QUIC, libp2p and MCP, `RunDKG` ends in `transport.ErrDKGNotImplemented` and returns no key material. The transports do not call `pkg/dkg`, which holds the real protocol engine. The in-memory transport returns a result, but it is a test double: the "keys" are fixed byte patterns.
 
@@ -191,11 +191,11 @@ Where file-based TLS is on, the minimum and maximum version is TLS 1.3. A CA on 
 | `GET /v1/sessions/{id}` | Returns session info |
 | `POST /v1/sessions/{id}/join` | Assigns the next index. 409 if full or the key already joined |
 | `POST /v1/sessions/{id}/round1`, `/round2` | Stores the message. Needs the `participant_idx` query parameter |
-| `GET /v1/sessions/{id}/round1`, `/round2` | 202 until all have submitted, then all messages |
-| `POST /v1/sessions/{id}/certeq` | Stores a signature |
+| `GET /v1/sessions/{id}/round1`, `/round2` | 202 until all have submitted, then all messages. `/round2` needs `participant_idx` |
+| `POST /v1/sessions/{id}/certeq` | Stores a signature. Needs `participant_idx` |
 | `GET /v1/sessions/{id}/certificate` | Always 202. The server never makes a certificate |
 
-- The index follows arrival order. `DKGParams.ParticipantIdx` is ignored.
+- The index follows arrival order. `DKGParams.ParticipantIdx` does not set it, but must be in range: it selects the host public key that the client sends.
 - `Content-Type` and `Accept` choose JSON, CBOR or MessagePack. Errors are always JSON.
 - The client stops after joining. It never uses the round endpoints.
 
@@ -204,7 +204,7 @@ Where file-based TLS is on, the minimum and maximum version is TLS 1.3. A CA on 
 `NewP2PCoordinator(sessionID, sessionCfg, hostCfg)`, `NewP2PParticipant(hostCfg)`, and `...FromTransportConfig` variants.
 
 - The protocol ID is `/frost-dkg/1.0.0`. The message limit is 10 MiB, not `Config.MaxMessageSize`.
-- The coordinator listens on port 9000 unless told otherwise. Participants use a random port.
+- `NewP2PCoordinatorFromTransportConfig` listens on port 9000 unless told otherwise. `NewP2PCoordinator` with a nil or default `HostConfig`, and participants, use a random port.
 - `Connect` needs a full multiaddress ending in `/p2p/<peer-id>`. `Address()` returns one.
 - The coordinator gives each peer a permanent index in arrival order. It drops a message whose `SenderIdx` differs, with `ErrSenderIdentityMismatch`.
 - The host starts listening in the constructor. Call `Stop` or `Disconnect` even if you never start or connect it.
@@ -225,12 +225,12 @@ The coordinator and participant do not use [DHT discovery](../peer-discovery/eng
 The [security page](../security.md) covers the whole project. For transports:
 
 - **Required:** DKG messages must travel over confidential, authenticated channels, and the coordinator must be trusted.
-- **Indexes are claims.** Only libp2p ties an index to an authenticated identity. On gRPC, Unix socket, QUIC and HTTP, a participant can send a message under another index, even with mutual TLS.
-- **Host keys are not proven.** A join carries a host public key. No transport checks that the sender owns it.
+- **Indexes are claims.** libp2p ties an index to an authenticated identity. On gRPC, Unix socket and QUIC, a participant can send a message under another index, even with mutual TLS.
+- **Host keys are not proven.** A join carries a host public key, except on libp2p. No transport checks that the sender owns it.
 
 ## Errors
 
-All sentinels are in `pkg/transport/errors.go`. Use `errors.Is`. The wrappers `ConnectionError`, `SessionError`, `ProtocolError`, `TLSError`, `ParticipantError` and `SenderIdentityError` add context.
+The shared sentinels are in `pkg/transport/errors.go`. The `tls` and `libp2p` packages define their own. The [API reference](api.md#exported-errors) lists them all. Use `errors.Is`. The wrappers `ConnectionError`, `SessionError`, `ProtocolError`, `TLSError`, `ParticipantError` and `SenderIdentityError` add context.
 
 | Error | When |
 |---|---|
@@ -238,9 +238,9 @@ All sentinels are in `pkg/transport/errors.go`. Use `errors.Is`. The wrappers `C
 | `ErrNotConnected` | `RunDKG` before `Connect` |
 | `ErrTLSRequired` | QUIC without TLS files |
 | `ErrInvalidHostKey`, `ErrInvalidRandomness` | Wrong key or randomness size |
-| `ErrDuplicateParticipant` | The index is already taken (gRPC, Unix socket, QUIC, memory) |
-| `ErrInvalidParticipantCount` | A session with fewer than one participant, or `WaitForParticipants` with a count outside the session's range. HTTP does not check the count, and libp2p returns a plain error |
-| `ErrSessionTimeout` | The context ended in `WaitForParticipants` (gRPC, Unix socket, QUIC). HTTP returns the context error, libp2p wraps it in a `SessionError`, MCP and memory return `ErrConnectionTimeout` |
+| `ErrDuplicateParticipant` | Memory: the participant ID has already joined. On gRPC, Unix socket and QUIC the server detects a taken index, but the client gets a different error |
+| `ErrInvalidParticipantCount` | A session with fewer than one participant (libp2p, MCP, memory; the others return `ErrInvalidThreshold`), or `WaitForParticipants` with a count outside the session's range. There, MCP checks only the lower bound, HTTP does not check the count, and libp2p returns a plain error |
+| `ErrSessionTimeout` | The context ended in `WaitForParticipants`, or in `RunDKG` before session info arrived (gRPC, Unix socket, QUIC), or in QUIC `Stop`. In `WaitForParticipants`, HTTP returns the context error, libp2p wraps it in a `SessionError`, MCP and memory return `ErrConnectionTimeout` |
 | `ErrMessageTooLarge` | A QUIC message is over the limit. The other transports report their own errors |
 
 ## Persistence and observability
@@ -251,8 +251,8 @@ Sessions live in memory and end with the coordinator. Nothing is written to disk
 
 | Command | Runs |
 |---|---|
-| `make test` | Unit tests. This leaves out all HTTP tests and most libp2p tests, which need the `integration` build tag |
-| `make integration-test-local` | Every test, including those with the `integration` tag |
+| `make test` | Unit tests. This leaves out all HTTP tests and most QUIC and libp2p tests, which need the `integration` build tag |
+| `make integration-test-local` | Unit tests and those with the `integration` tag, but not the PKCS#11 tests, which also need the `pkcs11` tag |
 | `make integration-test` | The `test/integration` suite in Docker |
 | `make integration-test-libp2p` | The multi-container libp2p suite |
 

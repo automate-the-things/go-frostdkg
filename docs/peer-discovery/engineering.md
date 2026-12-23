@@ -94,10 +94,10 @@ To use a host you already have, call `NewDiscoveryService(dkgHost.Host(), cfg)` 
 | `ErrDHTAlreadyStarted` | A second `Start` |
 | `ErrDHTClosed` | `Start`, `Stop`, or an advertise, find or connect call after `Stop` |
 | `ErrDHTBootstrapFailed` | The DHT could not start, or no bootstrap peer was reachable |
-| `ErrInvalidSessionID`, `ErrInvalidCiphersuite`, `ErrInvalidRendezvous` | An empty name |
+| `ErrInvalidSessionID`, `ErrInvalidCiphersuite` | An empty name |
 | `ErrFindPeersFailed` | A lookup could not start |
 
-`ErrNoBootstrapPeers` and `ErrAdvertiseFailed` are defined but never returned.
+`ErrNoBootstrapPeers`, `ErrAdvertiseFailed` and `ErrInvalidRendezvous` are defined but never returned.
 
 ## Security
 

@@ -10,8 +10,8 @@ All files need both build tags, `integration` and `pkcs11`.
 |------|--------|
 | `TestPKCS11Available` | The module file exists, and so does the `SOFTHSM2_CONF` file if that variable is set. Fails if not. |
 | `TestCLIPkcs11Prerequisites` | The module file exists. Skips if not. |
-| `TestCLIHelpOutput` | `frostdkg --help` works. Skips without a binary. |
-| `TestCLIVersionOutput` | `frostdkg version` works. Skips without a binary. |
+| `TestCLIHelpOutput` | `frostdkg --help` works. Skips without a binary or if the command fails. |
+| `TestCLIVersionOutput` | `frostdkg version` works. Skips without a binary or if the command fails. |
 
 Every other test always skips with a `TODO` message. That includes key generation, DKG, share storage, threshold signing, key refresh, share repair, mixed software and HSM participants, and all PKCS#11 CLI tests.
 

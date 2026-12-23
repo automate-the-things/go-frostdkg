@@ -81,7 +81,7 @@ curl -X POST http://127.0.0.1:8080/jsonrpc \
 | 1003 | Session full |
 | 1004 | Wrong state for this call |
 
-The standard JSON-RPC codes `-32700` and `-32600` to `-32603` also apply.
+The standard JSON-RPC codes `-32700`, `-32600` and `-32601` also apply.
 
 ## Tests
 

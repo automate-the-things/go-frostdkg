@@ -19,7 +19,9 @@ The `pkg/dkg` library runs a complete DKG. No network transport does, and neithe
 |------|--------|
 | [DKG user guide](dkg/user.md) | Getting started |
 | [CLI reference](dkg/cli.md) | `frostdkg` commands and flags |
+| [DKG engineering](dkg/engineering.md) | Calling `pkg/dkg` from Go: protocol, share refresh, share repair and errors |
 | [DKG transports](dkg-transports/engineering.md) | Network transports and what they do today |
+| [DKG transports API](dkg-transports/api.md) | Go interfaces, wire formats, endpoints and error values |
 | [Peer discovery](peer-discovery/engineering.md) | Finding peers through the libp2p DHT |
 | [CertEq](certeq/engineering.md) | How participants confirm they agree on the result |
 | [Host keys](host-keys/engineering.md) | Share encryption, and host keys held in an HSM or TPM |

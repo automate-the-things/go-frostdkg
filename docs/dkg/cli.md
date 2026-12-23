@@ -135,7 +135,8 @@ What happens next:
 | Event | Result |
 |-------|--------|
 | All participants are counted | Prints `All 3 participants connected. DKG session in progress...` and runs until interrupted. No DKG takes place |
-| Interrupt (Ctrl+C) or SIGTERM | Shuts down, prints `Coordinator stopped`, exits 0 |
+| SIGTERM | Shuts down, prints `Coordinator stopped`, exits 0 |
+| Interrupt (Ctrl+C) | Stops. The exit code can be 1, and `Coordinator stopped` may not be printed |
 | `--timeout` passes first | Prints `Error waiting for participants: ...`, exits 1 |
 
 `http` counts every participant that has joined. The other protocols count only
@@ -216,7 +217,7 @@ Certificate generated successfully:
 Use with --tls-cert and --tls-key flags
 ```
 
-The key file has mode `0600` and the certificate `0644`. **Existing files with
+A new key file has mode `0600` and a new certificate `0644`. **Existing files with
 the same names are overwritten without a prompt.** The command warns if the
 output directory is more open than `0750`.
 
@@ -289,7 +290,7 @@ Writes a commented sample config file.
 frostdkg config init --output ./config.yaml
 ```
 
-The file has mode `0600`. Without `--force`, an existing file is an error.
+A new file has mode `0600`. Without `--force`, an existing file is an error.
 
 Parts of the generated text do not match the CLI:
 
@@ -364,14 +365,15 @@ For example, `participant.listen` is `FROSTDKG_PARTICIPANT_LISTEN`.
 ## Output and exit codes
 
 Output is plain text. There is no machine-readable output option. Normal output
-and warnings go to stdout. Errors go to stderr.
+and warnings go to stdout. Errors go to stderr. The coordinator also prints
+`Error waiting for participants: ...` to stdout.
 
 | Code | Meaning |
 |------|---------|
-| `0` | Success, or a coordinator stopped by a signal |
-| `1` | Any error, including bad flags and a failed DKG |
+| `0` | Success, or a coordinator stopped by SIGTERM |
+| `1` | Any error, including bad flags and a failed DKG. Also possible after Ctrl+C |
 
-A failing command also prints its usage text, and the error line can appear twice.
+A failing command also prints its usage text, and the error line appears twice.
 
 ## Related pages
 

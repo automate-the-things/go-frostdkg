@@ -1,6 +1,6 @@
 # TLS configuration
 
-Package `tls` builds `crypto/tls` configurations that allow only TLS 1.3. The gRPC, HTTP and QUIC transports use it. See [DKG transports](../../../docs/dkg-transports/engineering.md#tls) for which transports need TLS.
+Package `tls` builds `crypto/tls` configurations that allow only TLS 1.3. The gRPC, HTTP and QUIC transports use it. libp2p loads TLS files with it, but its connections do not use them. See [DKG transports](../../../docs/dkg-transports/engineering.md#tls) for which transports need TLS.
 
 ## Functions
 
@@ -41,7 +41,7 @@ func mutualTLS() (server, client *tls.Config, err error) {
 
 | Error | When |
 |---|---|
-| `ErrCertificateNotFound`, `ErrKeyNotFound`, `ErrCANotFound` | The file does not exist |
+| `ErrCertificateNotFound`, `ErrKeyNotFound`, `ErrCANotFound` | The file does not exist. `LoadCAPool("")` also returns `ErrCANotFound` |
 | `ErrEmptyCertificate`, `ErrEmptyKey` | A required path is empty |
 | `ErrInvalidCertificate` | The pair cannot be loaded, including when the key does not match |
 | `ErrInvalidCAPool` | The CA file has no usable certificate |

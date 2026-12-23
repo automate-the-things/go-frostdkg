@@ -1,9 +1,9 @@
 # go-frostdkg
 
+Distributed key generation (DKG) for FROST threshold signatures, in Go. A group of participants creates a shared public key, and each one ends up with its own secret share. No one ever holds the whole secret key. It is for developers of Go programs that need a threshold key. The design is based on [ChillDKG](https://github.com/BlockstreamResearch/bip-frost-dkg), and the shares are for use with [go-frost](https://github.com/jeremyhahn/go-frost).
+
 [![Go Version](https://img.shields.io/github/go-mod/go-version/jeremyhahn/go-frostdkg)](go.mod)
 [![Apache 2.0 License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE.md)
-
-Distributed key generation (DKG) for FROST threshold signatures, in Go. A group of participants creates a shared public key, and each one ends up with its own secret share. No one ever holds the whole secret key. The design is based on [ChillDKG](https://github.com/BlockstreamResearch/bip-frost-dkg), and the shares are for use with [go-frost](https://github.com/jeremyhahn/go-frost).
 
 ## Status
 
@@ -14,7 +14,43 @@ Distributed key generation (DKG) for FROST threshold signatures, in Go. A group 
 | `frostdkg` CLI | **Connects only.** It uses the network transports, so it cannot generate a key share. |
 | `pkg/transport/memory` | **Test double.** It returns fixed, predictable data. Never use its output as a key. |
 
-To generate keys, use [`pkg/dkg`](#library-usage).
+To generate keys, use [`pkg/dkg`](#library).
+
+## Features
+
+**No network transport can complete a DKG.** The messaging features below join participants to a session, send session information and relay messages.
+
+Key generation, in `pkg/dkg`:
+
+- **DKG protocol**: the core, encrypted and full DKG rounds as Go functions.
+- **Ciphersuites**: Ed25519, ristretto255, Ed448, P-256 and secp256k1.
+- **CertEq**: a certificate in which every participant signs the same transcript.
+- **Host keys**: an interface for ECDH and signing, with a software implementation.
+- **Share refresh**: new shares for a group, with the same group public key.
+- **Share repair**: one participant's lost share, rebuilt with help from others.
+
+Messaging, in `pkg/transport`:
+
+- **Serialization**: JSON, MessagePack, CBOR, YAML, BSON and TOML.
+- **TLS**: TLS 1.3 for gRPC, HTTP and QUIC, with client certificate checks when a CA file is set.
+- **gRPC messaging**: over a gRPC stream.
+- **Unix socket messaging**: gRPC over a local socket.
+- **QUIC messaging**: always with TLS.
+- **libp2p messaging**: over streams encrypted with Noise or libp2p TLS.
+
+libp2p options, for Go code only. The CLI does not use them:
+
+- **Peer discovery**: find sessions, coordinators and peers through a DHT. Off by default.
+- **Relay**: circuit relay for a host. Off by default.
+- **Connection pool**: connection pooling for a host. Off by default.
+- **QoS**: bandwidth and priority control for a host. Off by default.
+- **PubSub**: a GossipSub manager that your code creates.
+- **Metrics**: Prometheus metrics that your code creates.
+
+Builds:
+
+- **FIPS build**: CI builds and tests the module with the Go FIPS 140-3 module enabled. No FIPS binary is released.
+- **Release artifacts**: binaries for Linux, macOS and Windows on amd64 and arm64, each with a SHA-256 file, and a container image.
 
 ## Supported Ciphersuites
 
@@ -26,9 +62,11 @@ To generate keys, use [`pkg/dkg`](#library-usage).
 | `FROST-P256-SHA256-v1` | P-256 | SHA-256 | 33 bytes |
 | `FROST-secp256k1-SHA256-v1` | secp256k1 | SHA-256 | 33 bytes |
 
-## Installation
+## Install
 
-Library:
+You need Go 1.27.5 or later. The CLI build also needs Git and Make.
+
+Library, from inside your Go module:
 
 ```bash
 go get github.com/jeremyhahn/go-frostdkg
@@ -42,9 +80,11 @@ cd go-frostdkg
 make install      # or: make build-cli, which writes ./bin/frostdkg
 ```
 
-## Library Usage
+## Quick start
 
-This program runs a 2-of-3 DKG in one process. It plays all three participants and the coordinator.
+### Library
+
+This program runs a 2-of-3 DKG in one process. It plays all three participants and the coordinator. Save it as `main.go` in your module and run `go run .`:
 
 ```go
 package main
@@ -182,7 +222,7 @@ func runOverNetwork(ctx context.Context, p transport.Participant, params *transp
 }
 ```
 
-## Quick Start (CLI)
+### CLI
 
 The CLI can show a coordinator and a participant connecting. It cannot complete a DKG.
 
@@ -207,6 +247,8 @@ DKG execution failed: transport: DKG is not implemented for this transport
 ```
 
 The coordinator keeps waiting until its timeout (300 seconds by default) or until you press Ctrl+C.
+
+## Command Line
 
 ### Example with TLS
 
@@ -287,6 +329,20 @@ Each layer in `pkg/dkg` builds on the one below it:
 
 Use the full DKG unless you have a reason not to.
 
+## Configuration
+
+The library reads no config file or environment variable. Your code passes every setting.
+
+Set the CLI with flags. It also loads a config file and `FROSTDKG_` environment variables, but only one of those settings, `participant.listen`, changes what a command does. The rest appear in `frostdkg config show` and have no other effect.
+
+| Input | Purpose | Default | Required | Source |
+|-------|---------|---------|----------|--------|
+| `--config` | Path of the config file | `config.yaml` in `$HOME/.frostdkg`, then in the current directory | No | Flag |
+| `participant.listen` | Local listen address of a `libp2p` participant | An ephemeral port on all interfaces | No | Config file |
+| `FROSTDKG_PARTICIPANT_LISTEN` | The same setting. It overrides the config file | As above | No | Environment |
+
+See [Configuration](docs/dkg/cli.md#configuration) in the CLI reference for every key and the order of precedence.
+
 ## Repository Layout
 
 ```
@@ -302,23 +358,34 @@ test/testvectors/   Test vectors
 docs/               Documentation
 ```
 
-## Testing
-
-```bash
-make test              # Unit tests
-make integration-test  # Integration tests (needs Docker)
-make coverage          # Coverage report
-make bench             # Benchmarks
-make lint              # Linters
-```
-
 ## Documentation
 
 - [Documentation index](docs/README.md)
 - [User guide](docs/dkg/user.md)
 - [CLI reference](docs/dkg/cli.md)
+- [DKG engineering](docs/dkg/engineering.md)
+- [Transport API](docs/dkg-transports/api.md)
+- [Transport engineering](docs/dkg-transports/engineering.md)
+- [Peer discovery](docs/peer-discovery/engineering.md)
+- [CertEq](docs/certeq/engineering.md)
+- [Host keys](docs/host-keys/engineering.md)
 - [Architecture](docs/architecture.md)
 - [Security](docs/security.md)
+- [Standards](docs/reference/README.md)
+
+## Development
+
+```bash
+make build-cli         # Build the CLI to ./bin/frostdkg
+make check             # Compile every package
+make test              # Unit tests
+make integration-test  # Integration tests (needs Docker)
+make coverage          # Coverage report
+make bench             # Benchmarks
+make lint              # Linters (needs golangci-lint and actionlint)
+```
+
+`make help` lists every target.
 
 ## Acknowledgments
 

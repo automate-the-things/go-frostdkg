@@ -165,9 +165,10 @@ frostdkg coordinator --protocol grpc --listen localhost:9000 \
 # Connect a participant
 frostdkg participant --protocol grpc --coordinator localhost:9000 \
   --id 0 --threshold 2 --output participant0.json \
-  --tls-ca ca.crt
+  --tls-cert client.crt --tls-key client.key --tls-ca ca.crt
 ```
 
-These commands do not generate a key. The coordinator waits for participants and
-then runs until you stop it. The participant exits with a `DKG execution failed`
+These commands do not generate a key. The coordinator waits up to `--timeout`
+(default 300 seconds) for all participants, and exits with an error if they do
+not connect. After that it runs until you stop it. The participant exits with a `DKG execution failed`
 error and writes no share file. See the [CLI reference](dkg/cli.md).

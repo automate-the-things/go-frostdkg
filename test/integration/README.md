@@ -7,7 +7,7 @@
 | [`libp2p/`](libp2p) | The same steps on libp2p | `integration` |
 | [`pkcs11/`](pkcs11/README.md) | Scaffold for PKCS#11 tests; most tests skip | `integration` and `pkcs11` |
 
-No network transport completes a DKG. The transport tests require `RunDKG` to fail with `transport.ErrDKGNotImplemented`. The full DKG, with encryption and CertEq, is tested in `pkg/dkg`, not here.
+No network transport completes a DKG. The network transport tests require `RunDKG` to fail with `transport.ErrDKGNotImplemented`. The full DKG, with encryption and CertEq, is tested in `pkg/dkg`, not here.
 
 ## Tests in `integration_test.go`
 
@@ -40,7 +40,7 @@ The tests call the building blocks directly: polynomial generation, proofs of po
 | `make coverage-integration` | The integration tests in Docker; writes `coverage/integration.out` and prints coverage per function |
 | `make ci-full` | `make ci`, then `make integration-test` |
 
-`make integration-test-libp2p` cannot pass. Its script waits for each participant to finish a DKG, and the CLI cannot finish one on a network transport.
+`make integration-test-libp2p` cannot pass. It stops at the image build, because `libp2p/docker-compose.yml` names a `Dockerfile.test` that does not exist. The CLI also cannot finish a DKG on a network transport, which the test script waits for.
 
 You can also use Docker Compose:
 

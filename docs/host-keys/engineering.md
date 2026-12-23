@@ -52,8 +52,8 @@ The Schnorr challenge is `H3(R || public_key || message)`. This is not EdDSA or 
 ## Software host key
 
 ```go
-key, err := dkg.GenerateSoftwareHostKey(cs)       // new key
-key, err := dkg.NewSoftwareHostKey(cs, secretKey) // existing key
+newKey, err := dkg.GenerateSoftwareHostKey(cs)            // new key
+existingKey, err := dkg.NewSoftwareHostKey(cs, secretKey) // existing key
 ```
 
 - Both have a `WithRNG` version that takes an `io.Reader`. A `nil` reader means `crypto/rand`.
@@ -160,12 +160,12 @@ Use an output only after the finalize step succeeds. It holds `SecretShare`, `Th
 
 | Error | Meaning |
 |-------|---------|
-| `ErrInvalidSecretKey` | The secret key has the wrong length or value |
+| `ErrInvalidSecretKey` | The secret key has the wrong length |
 | `ErrUnknownCiphersuite` | The ciphersuite is not supported |
 | `ErrHostKeyZeroized` | The software key was already zeroized |
 | `ErrHostKeyECDHFailed` | ECDH failed, for example on an invalid public key |
 | `ErrHostKeySignFailed` | Signing failed |
-| `ErrFROSTDKGDecryptionFailed` | A decrypted share is not a valid scalar |
+| `ErrFROSTDKGDecryptionFailed` | Share decryption failed: wrong data length, an invalid share scalar or, in `WithHostKey` functions, an invalid nonce or any `ECDH` error |
 | `ErrFROSTDKGShareVerificationFailed` | The summed share does not match the commitments; the sender is not named |
 
 ## CLI

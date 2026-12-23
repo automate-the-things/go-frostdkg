@@ -1,4 +1,4 @@
-# code-review-template: v5.22.0 -- the code review in Gitea or GitHub CI for a pull request
+# code-review-template: v5.22.1 -- the code review in Gitea or GitHub CI for a pull request
 # that changes code (on Gitea, one that carries `code-review` and `task:ready`), routed by its labels through
 # route-labels (labels.md §2). Codex on the `codex` runner reviews every
 # such PR (v5.17.0, owner ruling 1856: the GPU host is out of the CI review
@@ -45,9 +45,9 @@
 #                             approval of the head too (extend only;
 #                             HEAD_APPROVAL_JQ)
 #
-# v5.22.0 (owner ruling 2105): A SECOND ROUND IS SCOPED to the earlier
-# verdict's findings and the fix diff; the rest is follow-up, never a block.
-# Tests: code-review-v5220-tests.py. v5.21.2 is in the changelog.
+# v5.22.1: an open or a reopen runs the codex job, as a push does; the guard
+# and the hosted gate read CI Gate with the job's token.
+# Tests: code-review-v5221-tests.py. v5.22.0 is in the changelog.
 #
 # CHANGELOG-code-review.md, beside this file (the handbook's
 # software/templates/github-actions/, a repository's .github/workflows/),
@@ -75,13 +75,8 @@ run-name: "Code Review: PR #${{ github.event.pull_request.number }} into ${{ git
 on:
   # The definition always comes from the base branch, never the PR head.
   # `synchronize` stops a new commit inheriting the old head's verdict;
-  # `labeled` starts the review when `code-review` is added, re-reviews the
-  # same head when an `agent:*`, `model:*` or `effort:*` label changes codex's
-  # route, and starts the opencode review when `agent:opencode` is added.
-  # v5.10.12 (2026-11-12, Tenant Agent m2586 (1)): `ready_for_review` too, so
-  # a draft marked ready is reviewed without a push or a reopen.
-  # v5.14.7: `unlabeled` too; only the removal of `needs-owner` starts a ...
-  # (older notes: the version entries in CHANGELOG-code-review.md)
+  # `labeled` starts a round when `code-review` is added; a routing label
+  # takes effect at the next round.
   pull_request_target:
     types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review]
   # v5.14.0 (header): the merge queue. Only the `queue` job runs on it.
@@ -210,7 +205,7 @@ env:
       [ "$ok" = 1 ] || echo null
     }
     cr_split() {
-      local suites='(^|/)testdata/(ci-(budget|download-timeout|gate-cancel|image-history|mask-lan|trigger-gate-name|v181|v184|v185|v1853|v186)-tests\.py|code-review-claude-v1(11|34)-tests\.py|code-review-v5(1010|109|111|121|1210|1211|1212|1213|1214|1215|1216|1217|1218|122|125|126|127|128|129|130|140|141|142|143|144|145|146|147|150|152|160|161|162|170|170p1|180|190|200|206|207|208|210|211|212|220)-tests\.py|apk-index-sum-tests\.py|ci_data\.py|code-review-modzip-tests\.py|concurrency-group-tests\.py|fleet-addresses-tests\.py|gomod-govulncheck-tests\.py|hold-tests\.py|job-output-handoff-tests\.py|main-proof-tests\.py|merge-queue-proof-tests\.py|merge-queue-tests\.py|reap-stale-ci-stacks-tests\.sh|row-job-tests\.py|runner-labels-tests\.py|runner-select-tests\.py|signatures-v22-tests\.py|spec-roadmap-check-tests\.py|template-harness-tests\.py|toolchain-image-tests\.py|web-image-build-tests\.py|web-templates-tests\.py|workflow-shellcheck-tests\.py|workflow-size-tests\.py)$'
+      local suites='(^|/)testdata/(ci-(budget|download-timeout|gate-cancel|image-history|mask-lan|trigger-gate-name|v181|v184|v185|v1853|v186)-tests\.py|code-review-claude-v1(11|34)-tests\.py|code-review-v5(1010|109|111|121|1210|1211|1212|1213|1214|1215|1216|1217|1218|122|125|126|127|128|129|130|140|141|142|143|144|145|146|147|150|152|160|161|162|170|170p1|180|190|200|206|207|208|210|211|212|220|221)-tests\.py|apk-index-sum-tests\.py|ci_data\.py|code-review-modzip-tests\.py|concurrency-group-tests\.py|fleet-addresses-tests\.py|gomod-govulncheck-tests\.py|hold-tests\.py|job-output-handoff-tests\.py|main-proof-tests\.py|merge-queue-proof-tests\.py|merge-queue-tests\.py|reap-stale-ci-stacks-tests\.sh|row-job-tests\.py|runner-labels-tests\.py|runner-select-tests\.py|signatures-v22-tests\.py|spec-roadmap-check-tests\.py|template-harness-tests\.py|toolchain-image-tests\.py|web-image-build-tests\.py|web-templates-tests\.py|workflow-shellcheck-tests\.py|workflow-size-tests\.py)$'
       jq -c --arg re "$2" --arg suites "$suites" --argjson f "${3:-null}" --arg g "${4:-}" '
         def src: test("\\.(go|c|h|cc|cpp|cxx|hh|hpp|hxx|rs|kt|kts|java|scala|groovy|swift|m|mm|ts|tsx|js|jsx|mjs|cjs|svelte|vue|py|rb|pl|pm|php|lua|cs|proto|sql|s|asm|ld|zig|dart)$"; "i");
         def gen: test("(^|/)[^/]+\\.pb\\.go$|(^|/)dist/.+|\\.map$");
@@ -758,7 +753,7 @@ env:
       trap - EXIT
       [ "${FORGE:-}" = github ] || exit "$rc"
       if [ "$rc" = 0 ]; then
-        cr_status success "Approved, or no review is required (code-review v5.22.0)" "$1" ||
+        cr_status success "Approved, or no review is required (code-review v5.22.1)" "$1" ||
           { echo "::error::Code Review: cannot post the commit status Code Review on $1" >&2; exit 6; }
       else
         cr_status pending "Not approved yet: the Code Review (codex) check says why" "$1" ||
@@ -928,6 +923,7 @@ jobs:
       || github.event.pull_request.head.repo.full_name != github.repository
       || needs.runner.outputs.route == 'claude'
       || !(github.event.action == 'ready_for_review' || github.event.action == 'synchronize'
+      || github.event.action == 'opened' || github.event.action == 'reopened'
       || (github.event.action == 'labeled' && github.event.label.name == 'code-review')
       || (github.event.action == 'unlabeled' && github.event.label.name == 'needs-owner')))
     # LOCAL: hosted on github.com; the self-hosted runner hook refuses pull_request_target.
@@ -1526,7 +1522,7 @@ jobs:
           jq -r '"reviewer=\(.reviewer)", "gpu=\(.gpu)", "keep=\(.keep | tojson)", "codex_model=\(.codex_model)",
                  "claude_model=\(.claude_model)", "claude_effort=\(.claude_effort)", "account=\(.account)"' <<<"$r" >> "$GITHUB_OUTPUT"
           line=$(jq -r '"Review route: \(.reviewer)" + (if .reviewer == "claude" then " (\(.claude_model), effort \(if .claude_effort == "" then "the executor'"'"'s" else .claude_effort end), account \(if .account == "" then "the pool'"'"'s pick" else .account end); a deep, complex or sensitive change is raised)" else "" end)
-                        + (if .gpu then ", and the advisory GPU review" else "" end) + " (code-review.yml v5.22.0)."' <<<"$r")
+                        + (if .gpu then ", and the advisory GPU review" else "" end) + " (code-review.yml v5.22.1)."' <<<"$r")
           echo "$line"; echo "$line" >> "$GITHUB_STEP_SUMMARY"
           jq -r '.notes[] | "::warning::Review route: \(.)"' <<<"$r"
           [ -n "$pr" ] || exit 0
@@ -1610,6 +1606,7 @@ jobs:
       && github.event.pull_request.head.repo.full_name == github.repository
       && needs.runner.outputs.route != 'claude'
       && (github.event.action == 'ready_for_review' || github.event.action == 'synchronize'
+      || github.event.action == 'opened' || github.event.action == 'reopened'
       || (github.event.action == 'labeled' && github.event.label.name == 'code-review')
       || (github.event.action == 'unlabeled' && github.event.label.name == 'needs-owner'))
       && 'Code Review (codex)' || 'Codex review' }}
@@ -1625,6 +1622,7 @@ jobs:
       || (needs.scope.outputs.code == 'false' && needs.runner.outputs.codex_runner != 'absent'))
       && (github.server_url != 'https://github.com'
       || github.event.action == 'ready_for_review' || github.event.action == 'synchronize'
+      || github.event.action == 'opened' || github.event.action == 'reopened'
       || (github.event.action == 'labeled' && github.event.label.name == 'code-review')
       || (github.event.action == 'unlabeled' && github.event.label.name == 'needs-owner'))
       && (github.server_url == 'https://github.com'
@@ -3263,8 +3261,10 @@ jobs:
           # v5.17.0 B3 (owner ruling 1856: frontier calls once per head on a ...
           # (older notes: the version entries in CHANGELOG-code-review.md)
           if [ "$FORGE" = github ]; then
+            ( umask 077; printf 'Authorization: Bearer %s\n' "$ACTIONS_TOKEN" > "$WORK/gha.hdr" )
             gha "/commits/$EVENT_SHA/check-runs?check_name=CI%20Gate&filter=latest&per_page=100" > "$WORK/ci.json" ||
               die "cannot read CI Gate on $EVENT_SHA"
+            rm -f "$WORK/gha.hdr"
             ci=$(ci_gate_state < "$WORK/ci.json") || die "cannot read CI Gate on $EVENT_SHA"
             case "$ci" in
               success) ;;
@@ -4454,7 +4454,7 @@ jobs:
               case "$code" in 2??) started=yes ;; *) echo "::warning::dispatching code-review-claude.yml answered HTTP $code" ;; esac
             fi
             if [ "$started" = yes ] && [ -e "$WORK/codex-handoff" ]; then
-              fallback="Codex is not called for this round ($(head -c 300 "$WORK/codex-unavailable")). Claude reviews this head in its place (workflow code-review-claude.yml, started), as this reviewer; a Claude approval re-runs and passes this check (code-review.yml v5.22.0)."
+              fallback="Codex is not called for this round ($(head -c 300 "$WORK/codex-unavailable")). Claude reviews this head in its place (workflow code-review-claude.yml, started), as this reviewer; a Claude approval re-runs and passes this check (code-review.yml v5.22.1)."
             elif [ "$started" = yes ]; then
               fallback="Codex is unavailable ($(head -c 300 "$WORK/codex-unavailable")). Claude reviews this head in its place (workflow code-review-claude.yml, started), as this reviewer; a Claude approval re-runs and passes this check (code-review.yml v5.17.0)."
             else
@@ -5854,6 +5854,7 @@ jobs:
       || github.event.pull_request.head.repo.full_name != github.repository
       || needs.runner.outputs.route == 'claude'
       || !(github.event.action == 'ready_for_review' || github.event.action == 'synchronize'
+      || github.event.action == 'opened' || github.event.action == 'reopened'
       || (github.event.action == 'labeled' && github.event.label.name == 'code-review')
       || (github.event.action == 'unlabeled' && github.event.label.name == 'needs-owner')))
       && 'Code Review (codex)' || 'Code Review (not requested)' }}
@@ -5868,6 +5869,7 @@ jobs:
       || github.event.pull_request.head.repo.full_name != github.repository
       || needs.runner.outputs.route == 'claude'
       || !(github.event.action == 'ready_for_review' || github.event.action == 'synchronize'
+      || github.event.action == 'opened' || github.event.action == 'reopened'
       || (github.event.action == 'labeled' && github.event.label.name == 'code-review')
       || (github.event.action == 'unlabeled' && github.event.label.name == 'needs-owner')))
     # v5.12.2: one gate per head. A newer event's gate cancels an older one, ...
@@ -5883,6 +5885,7 @@ jobs:
       # v5.12.7: write, for the re-run of a newer twin's gate only.
       actions: write
       pull-requests: read
+      checks: read  # CI Gate
       statuses: write  # v5.21.0: the commit status Code Review (CR_STATUS_SH)
     env:
       GH_API_TOKEN: ${{ github.token }}
@@ -6455,7 +6458,7 @@ jobs:
             *:) t="the Codex review job ended ${REVIEW_RESULT:-unknown} before Codex ran, so there is no verdict: the run says why ($RUN_URL); add code-review again to retry" ;;
             *) t=$(skip_cause "$GUARD_SKIP") ;;
           esac
-          cr_notice codex "Codex review of \`$EVENT_SHA\`, no round run: $t (code-review.yml v5.22.0)"
+          cr_notice codex "Codex review of \`$EVENT_SHA\`, no round run: $t (code-review.yml v5.22.1)"
 
   # v5.14.0 (header): THE MERGE QUEUE'S `Code Review (codex)`. merge_group ...
   # (older notes: the version entries in CHANGELOG-code-review.md)
@@ -6740,7 +6743,7 @@ jobs:
           fbn=''  # v5.20.1 (N2, N3): the fallback markers cr_fallback ignored, said with the outcome
           eval "$CR_STATUS_SH"
           fail() {
-            cr_notice claude "Claude review of \`$EVENT_SHA\`: $*$fbn (code-review.yml v5.22.0)"
+            cr_notice claude "Claude review of \`$EVENT_SHA\`: $*$fbn (code-review.yml v5.22.1)"
             cr_status pending "Not approved yet: the Code Review (claude route) check says why" "$EVENT_SHA" ||
               echo "::warning::Code Review: cannot post the commit status Code Review on $EVENT_SHA" >&2
             if [ "${REVIEW_GATE:-}" = status ]; then echo "::notice::review-round outcome=claude-route: $*"; exit 0; fi
@@ -6829,7 +6832,7 @@ jobs:
             REQUEST_CHANGES) fail "$(jq -r '"\(.who) requested changes on \(.on)"' <<<"$decided"), and that verdict stands: push a change that addresses it" ;;
             APPROVED)
               echo "$(jq -r '.who' <<<"$decided") approved $EVENT_SHA (sensitive path: $sensitive); Claude's route: $because."
-              cr_status success "Approved (code-review v5.22.0)" "$EVENT_SHA" || fail "cannot post the commit status Code Review on $EVENT_SHA"
+              cr_status success "Approved (code-review v5.22.1)" "$EVENT_SHA" || fail "cannot post the commit status Code Review on $EVENT_SHA"
               exit 0 ;;
           esac
           why=$(jq -r '.why // empty' <<<"$decided")
@@ -6902,7 +6905,7 @@ jobs:
             jq -n --arg m "$m" --arg r "$round" --arg s "$EVENT_SHA" --arg tl "$tail" --arg rl "$rl" --arg b "$because" \
                   --arg t "$([ "$sensitive" = no ] || echo " A sensitive path: the Tenant must approve it too.")" '{body: (
                 "\($m)round=\($r) \($tl) run=\(env.GITHUB_RUN_ID) -->\n\($rl)\nClaude reviews `\($s)` in Codex'"'"'s place because \($b) "
-                + "(code-review-claude.yml); its approval re-runs `Code Review (codex)`.\($t) (code-review.yml v5.22.0)")}' > nr-comment.json
+                + "(code-review-claude.yml); its approval re-runs `Code Review (codex)`.\($t) (code-review.yml v5.22.1)")}' > nr-comment.json
             # v5.20.2: a failed post says why (HTTP 403: this job's token may not comment on a pull request).
             if ! api POST "/issues/$PR_NUM/comments" nr-comment.json >/dev/null; then
               lacks="the answer is not a permission refusal: add code-review again"
@@ -6915,7 +6918,7 @@ jobs:
           jq -n --arg r "$DEFAULT_BRANCH" --arg p "$PR_NUM" --arg h "$EVENT_SHA" '{ref: $r, inputs: {pr: $p, head: $h}}' > nr-dispatch.json
           api POST "/actions/workflows/code-review-claude.yml/dispatches" nr-dispatch.json >/dev/null ||
             fail "Claude reviews ($because), and starting the Claude review failed: run code-review-claude.yml with pr $PR_NUM and head $EVENT_SHA"
-          cr_notice claude "Claude reviews \`$EVENT_SHA\` because $because (code-review-claude.yml, started); its approval re-runs and passes \`Code Review (codex)\`${fbn} (code-review.yml v5.22.0)"
+          cr_notice claude "Claude reviews \`$EVENT_SHA\` because $because (code-review-claude.yml, started); its approval re-runs and passes \`Code Review (codex)\`${fbn} (code-review.yml v5.22.1)"
           cr_status pending "Claude reviews this head" "$EVENT_SHA" || echo "::warning::Code Review: cannot post the commit status Code Review on $EVENT_SHA" >&2
           if [ "${REVIEW_GATE:-}" = status ]; then echo "::notice::review-round outcome=claude-route: Claude reviews $EVENT_SHA ($because)"; exit 0; fi
           echo "::error::$REVIEWER has not approved $EVENT_SHA; Claude reviews it ($because)"; exit 3

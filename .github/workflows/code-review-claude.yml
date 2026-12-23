@@ -1,4 +1,11 @@
-# code-review-claude-template: v1.3.7 -- Claude reviews a pull request when the review route chooses Claude, or while Codex is unavailable
+# code-review-claude-template: v1.3.8 -- Claude reviews a pull request when the review route chooses Claude, or while Codex is unavailable
+#
+# v1.3.8 (code-review.yml v5.22.1): THE STATUS GATE IS REFRESHED. Under
+# REVIEW_GATE=status a Code Review run ends green while the commit status
+# `Code Review` is still pending, so after a Claude approval the finish job
+# no longer stops at a green run: unless the head's newest `Code Review`
+# status is success, it re-runs the whole run, whose gate reads the approval
+# and sets the status. Tests: testdata/code-review-v5221-tests.py.
 #
 # v1.3.7 (code-review.yml v5.22.0, owner ruling 2105): A SCOPED ROUND. When
 # the reviewer's latest verdict on another head of the pull request lists
@@ -682,7 +689,8 @@ jobs:
           nnot=0
           if [ -s "$CW/notcode" ]; then
             awk -v list="$CW/notcode" 'BEGIN { while ((getline l < list) > 0) nc[l] = 1 }
-              /^diff --git a\// { skip = 0; h = substr($0, 14)
+              /^diff --git / { skip = 0 }  # v1.3.8: every header, a quoted one too, ends the section before it
+              /^diff --git a\// { h = substr($0, 14)
                 for (p in nc) if (index(h, p " b/") == 1 && (substr(h, length(p) + 4) in nc)) { skip = 1; n++; break } }
               !skip { print }
               END { print n + 0 > "/dev/stderr" }' "$CW/data/change.diff" > "$CW/data/code.diff" 2> "$CW/nnot" || unavailable "the diff cannot be filtered"
@@ -881,6 +889,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: write
+      statuses: read  # v1.3.8: the commit status Code Review, under REVIEW_GATE=status
       pull-requests: write  # v1.3.2: the status, error and fallback comments (a PR comment: the issues scope gets HTTP 403)
     timeout-minutes: 10
     env:
@@ -896,6 +905,7 @@ jobs:
       CLAUDE_WHY: ${{ needs.review-claude.outputs.why }}
       # v1.3.4 (F4): the longest wait for a Code Review run still running after a Claude approval, in seconds.
       RUN_WAIT: 420
+      REVIEW_GATE: ${{ vars.REVIEW_GATE }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Re-run the required check, or report why Claude gave no verdict
@@ -1007,7 +1017,19 @@ jobs:
           deadline=$(( $(date +%s) + RUN_WAIT ))
           while :; do
             case "$(jq -r '.status' <<<"$run"):$(jq -r '.conclusion // ""' <<<"$run")" in
-              completed:success) echo "Code Review run $id on $EVENT_SHA is green."; exit 0 ;;
+              completed:success)
+                if [ "${REVIEW_GATE:-}" = status ]; then
+                  # v1.3.8: a green run may have left the status pending; one that cannot be read counts as not success.
+                  st=$(gh_api GET "/commits/$EVENT_SHA/statuses?per_page=100" |
+                       jq -r '[.[]? | select(.context == "Code Review")] | max_by(.id) | .state // "none"') || st=unread
+                  if [ "$st" != success ]; then
+                    gh_api POST "/actions/runs/$id/rerun" >/dev/null ||
+                      report "Claude approved, but the commit status Code Review is $st and re-running Code Review run $id failed: re-run that run by hand"
+                    echo "Claude approved $EVENT_SHA; re-ran Code Review run $id, which sets the commit status Code Review (it was $st)."
+                    exit 0
+                  fi
+                fi
+                echo "Code Review run $id on $EVENT_SHA is green."; exit 0 ;;
               completed:*) break ;;
             esac
             [ "$(date +%s)" -lt "$deadline" ] ||

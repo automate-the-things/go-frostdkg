@@ -66,6 +66,12 @@ def v5205(src):
     return m is not None and (int(m.group(1)), int(m.group(2))) >= (20, 5)
 
 
+def v5221(src):
+    """v5.22.1: on GitHub an open or a reopen runs the codex job too."""
+    m = re.search(r"^# code-review-template: v5\.(\d+)\.(\d+)\b", src, re.M)
+    return m is not None and (int(m.group(1)), int(m.group(2))) >= (22, 1)
+
+
 NOROUND = ("\n|| !(github.event.action == 'ready_for_review' || github.event.action == 'synchronize'"
            "\n|| (github.event.action == 'labeled' && github.event.label.name == 'code-review')"
            "\n|| (github.event.action == 'unlabeled' && github.event.label.name == 'needs-owner')))")
@@ -510,7 +516,8 @@ def main():
     check(review_runs(src, context("ready_for_review" if v5205(src) else "opened", (), "false", "false")),
           "J1 a non-code PR runs the review job without labels")
     check(not review_runs(src, context("opened", (), "false", "false", draft=True)), "J2 a non-code draft does not")
-    check(not review_runs(src, context("opened", ready, "true", "false")), "J3 a code PR off a row branch does not")
+    # v5.21.0 reviews any branch on GitHub, and v5.22.1 on an open too.
+    check(review_runs(src, context("opened", ready, "true", "false")) == v5221(src), "J3 a code PR off a row branch does not (v5.22.1: an open does)")
     check(review_runs(src, context("synchronize", ready, "true", "true")), "J4 a labelled code row PR does")
     # v5.21.0 (Tenant): on GitHub a code head is reviewed with no label and on any branch.
     check(review_runs(src, context("synchronize", (), "true", "true")), "J5 an unlabelled code row PR does too (v5.21.0)")

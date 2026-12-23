@@ -227,9 +227,15 @@ def v5205(src):
     return m is not None and (int(m.group(1)), int(m.group(2))) >= (20, 5)
 
 
-def round_or_carry(action, lab):
-    """v5.20.5 (Tenant order): the events that run the codex job on GitHub."""
-    return (action in ("ready_for_review", "synchronize") or (action, lab) == ("labeled", "code-review")
+def v5221(src):
+    """v5.22.1: on GitHub an open or a reopen runs the codex job too."""
+    m = re.search(r"^# code-review-template: v5\.(\d+)\.(\d+)\b", src, re.M)
+    return m is not None and (int(m.group(1)), int(m.group(2))) >= (22, 1)
+
+
+def round_or_carry(action, lab, opens=False):
+    """v5.20.5 (Tenant order): the events that run the codex job on GitHub; opens: v5.22.1's open and reopen."""
+    return (action in ("ready_for_review", "synchronize") or (opens and action in ("opened", "reopened")) or (action, lab) == ("labeled", "code-review")
             or (action, lab) == ("unlabeled", "needs-owner"))
 
 
@@ -255,7 +261,7 @@ def layout_problems(ev, src):
                     bad.append(f"{tag}: {len(required)} jobs that run are named {REQUIRED} ({required})")
                 if fork and ran["review"]:
                     bad.append(f"{tag}: a fork head ran the codex job")
-                if server == GH and not fork and gated and not round_or_carry(action, lab):
+                if server == GH and not fork and gated and not round_or_carry(action, lab, v5221(src)):
                     # v5.20.5: no codex job; the hosted scope and gate carry it.
                     if required != ["gate"] or not ran["scope"] or ran["review"] or ran["supersede"]:
                         bad.append(f"{tag}: v5.20.5: not the hosted scope and gate alone (required={required}, ran={ran})")

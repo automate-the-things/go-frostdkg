@@ -1,4 +1,4 @@
-# code-review-on-ci-template: v1.1.3 -- re-run a pull request's Codex review when its CI completes green
+# code-review-on-ci-template: v1.1.4 -- re-run a pull request's Codex review when its CI completes green
 #
 # v1.0.0 (code-review.yml v5.17.0, owner ruling 1856: frontier calls once
 # per head on a green gate; B3): code-review.yml reads CI Gate once before a
@@ -36,9 +36,16 @@
 # `review-round outcome=<why>: [ci-gate] ...`; that run, once completed, is
 # re-run whole (POST .../rerun), at most RERUN_MAX_ATTEMPT attempts.
 #
+# v1.1.4 (code-review.yml v5.22.1): THE HOSTED GATE TOO. A change with no
+# code, on an event or route with no codex job, waits for CI Gate in the
+# hosted gate, which has no guard step. Every job of a run that holds the
+# guard step or the gate step is read; one job with nothing to do no longer
+# hides another that waits. A job with both is decided by its guard.
+#
 # No checkout and no repository code: API calls only, with the job token.
 # GitHub only (Gitea has no workflow_run; its guard does not gate on CI).
-# Tests: testdata/code-review-v5170p1-tests.py, code-review-v5207-tests.py.
+# Tests: testdata/code-review-v5170p1-tests.py, code-review-v5207-tests.py,
+# code-review-v5221-tests.py.
 name: Code Review on CI
 
 on:
@@ -70,6 +77,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       API: ${{ github.api_url }}/repos/${{ github.repository }}
       GUARD_STEP: Check the container, the request, the head and any standing verdict
+      GATE_STEP: Require a Codex approval of the head, or a no-review change
       RERUN_WAIT: 1800
       RERUN_MAX_ATTEMPT: 5
       POLL: 30
@@ -91,12 +99,15 @@ jobs:
                    | max_by(.id) | if . == null then "none" elif .status != "completed" then "pending"
                      elif .conclusion == "success" then "success" else "failure" end'
           }
-          # decide job.json annotations.txt run.json -> done, wait, rerun or capped
+          # decide job.json annotations.txt run.json -> done, wait, rerun, rerun-all or capped
           decide() {
-            local js gs gc rs ra
+            local js gs gc rs ra step
             js=$(jq -r '.status // "none"' "$1")
-            gs=$(jq -r --arg g "$GUARD_STEP" '[.steps[]? | select(.name == $g)][0].status // "none"' "$1")
-            gc=$(jq -r --arg g "$GUARD_STEP" '[.steps[]? | select(.name == $g)][0].conclusion // "none"' "$1")
+            # The guard step, or the gate step of a job without one (v1.1.4).
+            step=$(jq -c --arg g "$GUARD_STEP" --arg h "${GATE_STEP:-}" \
+              '([.steps[]? | select(.name == $g)] + [.steps[]? | select(.name == $h)])[0] // {}' "$1")
+            gs=$(jq -r '.status // "none"' <<<"$step")
+            gc=$(jq -r '.conclusion // "none"' <<<"$step")
             rs=$(jq -r '.status // "none"' "$3")
             ra=$(jq -r '.run_attempt // 1' "$3")
             if [ "$gs" = none ]; then
@@ -105,7 +116,8 @@ jobs:
               return 0
             fi
             [ "$gs" = completed ] || { echo wait; return 0; }
-            if [ "$gc" = success ] && grep -qE 'review-round outcome=[a-z-]+: \[ci-gate\]' "$2"; then
+            # REVIEW_GATE=status: green, with the guard's notice or the gate's error annotation.
+            if [ "$gc" = success ] && grep -qE '(review-round outcome=[a-z-]+|^Code Review \(codex\)): \[ci-gate\]' "$2"; then
               [ "$rs" = completed ] || { echo wait; return 0; }
               if [ "$ra" -ge "$RERUN_MAX_ATTEMPT" ]; then echo capped; else echo rerun-all; fi
               return 0
@@ -139,11 +151,17 @@ jobs:
                 id=$(jq -r '.id // empty' "$W/run.json")
                 [[ $id =~ ^[1-9][0-9]*$ ]] || die "bad run id '$id'"
                 gha "/actions/runs/$id/jobs?filter=latest&per_page=100" |
-                  jq --arg g "$GUARD_STEP" '[.jobs[]? | select(any(.steps[]?; .name == $g))][0] // {}' > "$W/job.json"
-                job=$(jq -r '.id // empty' "$W/job.json")
-                : > "$W/ann.txt"
-                [ -z "$job" ] || gha "/check-runs/$job/annotations?per_page=100" | jq -r '.[]?.message // empty' > "$W/ann.txt"
-                d=$(decide "$W/job.json" "$W/ann.txt" "$W/run.json")
+                  jq -c --arg g "$GUARD_STEP" --arg h "${GATE_STEP:-}" \
+                    '.jobs[]? | select(any(.steps[]?; .name == $g or .name == $h))' > "$W/jobs.jsonl"
+                # v1.1.4: every such job, the first that is not done.
+                while IFS= read -r j; do
+                  printf '%s\n' "$j" > "$W/job.json"
+                  job=$(jq -r '.id // empty' "$W/job.json")
+                  [[ $job =~ ^[1-9][0-9]*$ ]] || die "bad job id '$job'"
+                  gha "/check-runs/$job/annotations?per_page=100" | jq -r '.[]?.message // empty' > "$W/ann.txt"
+                  d=$(decide "$W/job.json" "$W/ann.txt" "$W/run.json")
+                  [ "$d" = 'done' ] || break
+                done < "$W/jobs.jsonl"
                 [ "$d" = 'done' ] || break
               done
               case "$d" in

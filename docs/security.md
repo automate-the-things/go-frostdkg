@@ -158,7 +158,8 @@ wipe the original. `secmem.NewSecretBytes` wipes the slice it is given.
   must protect them in memory and in transit.
 - The CLI handles hex-encoded shares as strings, which cannot be wiped reliably.
 
-This list may not be complete. Do not assume that a value missing from it is
+Host public keys, the threshold public key and the public shares are public. The
+list of secrets above may not be complete. Do not assume that any other value is
 public.
 
 ### Zeroization
@@ -199,9 +200,10 @@ state1, msg1, err := dkg.FROSTDKGFullParticipantStep1WithHostKey(
 
 ### GO-2024-3218: Content Censorship via Kademlia DHT
 
-- **Package**: `github.com/libp2p/go-libp2p-kad-dht` (`go.mod` pins v0.39.0)
+- **Package**: `github.com/libp2p/go-libp2p-kad-dht` (version in [go.mod](../go.mod))
 - **Affects**: DHT peer discovery in the libp2p transport. `pkg/dkg` does not use
   the DHT.
+- **Fix**: no fixed version exists.
 - **Mitigation**: connect to peers directly, or use gRPC, HTTP or QUIC. The DHT
   runs only if you configure the discovery service. The CLI does not start it.
 - **Details**: <https://pkg.go.dev/vuln/GO-2024-3218>

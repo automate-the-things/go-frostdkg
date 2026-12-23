@@ -57,7 +57,7 @@ existingKey, err := dkg.NewSoftwareHostKey(cs, secretKey) // existing key
 ```
 
 - Both have a `WithRNG` version that takes an `io.Reader`. A `nil` reader means `crypto/rand`.
-- `GetHostKeyGenerator(cs)` returns a `HostKeyGenerator`, with `GenerateHostKey` and `LoadHostKey`.
+- `GetHostKeyGenerator(cs)` returns a `HostKeyGenerator` and an error. The generator has `GenerateHostKey` and `LoadHostKey`.
 - `NewSoftwareHostKey` copies the secret key. Zero your own copy afterwards.
 - `SecretKey()` returns a copy of the secret key. Zero it after use.
 - After `Zeroize()`, `ECDH` and `Sign` return `ErrHostKeyZeroized`, and `SecretKey()` returns `nil`.
@@ -75,7 +75,7 @@ Ciphertexts have no authentication tag. The recipient checks the sum of its shar
 
 ## Full protocol
 
-The caller must pass 32 fresh, secret bytes from `crypto/rand` as `random` to each participant's step 1. The code does not check the length. Never reuse the value.
+The caller must pass 32 fresh, secret bytes from `crypto/rand` as `random` to each participant's step 1. Never reuse the value.
 
 This example runs all parties in one process. In a real deployment each participant holds only its own host key.
 
@@ -188,3 +188,4 @@ See the [CLI reference](../dkg/cli.md) for all flags.
 
 - Protect stored host keys with file permissions (0600) or hardware.
 - Check every participant's host public key through a trusted channel before the DKG.
+- Do not reuse a host key in sessions with a different set of participants.

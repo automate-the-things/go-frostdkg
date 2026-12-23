@@ -67,6 +67,8 @@ To use a host you already have, call `NewDiscoveryService(dkgHost.Host(), cfg)` 
 | `DHTModeServer` | Answers queries and stores records |
 | `DHTModeClient` | Only sends queries |
 
+Use server mode for stable hosts that others can reach. Use client mode for hosts behind NAT or hosts that only look up names.
+
 ## Methods
 
 | Method | Behaviour |
@@ -84,7 +86,11 @@ To use a host you already have, call `NewDiscoveryService(dkgHost.Host(), cfg)` 
 
 - **A nil error from an advertise call does not mean the record was published.** Publishing runs in the background and its failure is not reported.
 - `Start` fails if you give bootstrap peers and none can be reached. With no bootstrap peers it succeeds, and the DHT is empty until a peer connects.
-- An empty lookup result is not an error. Records take time to spread, so retry.
+- An empty lookup result is not an error. Records take time to spread, so retry. `GetCachedPeers` gives the last result without a new lookup.
+- Give more than one bootstrap peer. `Start` succeeds if at least one can be reached.
+- Use a unique session ID for each session. Peers that share an ID also share a name in the DHT.
+- Pass a context with a timeout to `ConnectToPeer`, which sets no limit of its own. Lookups stop after `FindPeersTimeout`. The context of an advertise call must live as long as the advertisement.
+- `AdvertiseCoordinator` advertises the host of the discovery service. `P2PCoordinator` does not expose its own host, so a lookup does not return the address that `P2PParticipant.Connect` needs. Pass that address yourself.
 
 ## Errors
 
@@ -104,6 +110,7 @@ To use a host you already have, call `NewDiscoveryService(dkgHost.Host(), cfg)` 
 - A lookup result is a claim. Anyone on the DHT can advertise any name. Check the peer ID against one you received through a trusted channel.
 - Do not treat a session ID as a secret. Anyone who knows it can look up the session's peers.
 - Choose bootstrap peers you trust.
+- The DHT library has a known vulnerability. See [Known vulnerabilities](../security.md#known-vulnerabilities).
 - DKG messages must travel over confidential, authenticated channels, and the coordinator must be trusted.
 
 ## Persistence, observability and tests
@@ -111,3 +118,9 @@ To use a host you already have, call `NewDiscoveryService(dkgHost.Host(), cfg)` 
 The service writes nothing to disk and emits no logs or metrics. `ActiveAdvertisements()` and `GetCachedPeers` show its state.
 
 The tests are in `pkg/transport/libp2p/discovery_test.go` and need the `integration` build tag. Run them with `make test-libp2p-integration`.
+
+## References
+
+- [libp2p Kademlia DHT specification](https://github.com/libp2p/specs/tree/master/kad-dht)
+- [libp2p routing discovery](https://github.com/libp2p/go-libp2p/tree/master/p2p/discovery/routing)
+- [Kademlia paper](https://pdos.csail.mit.edu/~petar/papers/maymounkov-kademlia-lncs.pdf)

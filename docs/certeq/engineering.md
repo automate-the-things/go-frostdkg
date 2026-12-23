@@ -138,7 +138,7 @@ func main() {
 
 The `WithHostKey` versions check the same message with `VerifyHostKeySignature`. They stop at the first failure and return an error without the participant index. The participant version returns `ErrInvalidCertificateLength` when the certificate is empty or cannot be divided evenly among the participants.
 
-See [Host keys](../host-keys/engineering.md) for the full protocol.
+See [Full protocol](../dkg/engineering.md#full-protocol) for the steps and [Host keys](../host-keys/engineering.md) for the key interface.
 
 ## Invariants
 

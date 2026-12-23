@@ -50,7 +50,7 @@ docker compose -f test/integration/docker-compose.yml up --build --abort-on-cont
 
 ## Docker image
 
-`Dockerfile` starts from `golang:1.27.5-alpine` and adds `git`, `make`, `gcc`, `musl-dev` and `bash`. It sets `CGO_ENABLED=1`, `GOOS=linux` and `GOARCH=amd64`.
+`Dockerfile` starts from a pinned `golang` Alpine image and adds `git`, `make`, `gcc`, `musl-dev` and `bash`. It sets `CGO_ENABLED=1`, `GOOS=linux` and `GOARCH=amd64`.
 
 The Compose file mounts the source at `/app` and keeps the Go module and build caches in volumes.
 

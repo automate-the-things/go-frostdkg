@@ -502,9 +502,9 @@ DKG:
 | `ErrFROSTDKGInvalidThreshold` | The threshold is above the number of participants. The encrypted and full step 1 for participants also return it for a threshold below 1. |
 | `ErrFROSTDKGInvalidParticipantCount` | There are too many participants, or a list does not have one entry per participant |
 | `ErrInvalidParticipantIndex` | The index is outside `0` to `n - 1`, or the state passed to `FROSTDKGParticipantRound2` is `nil` |
-| `ErrFROSTDKGInvalidPOP` | A proof of possession is invalid, or a message or its commitment is missing. The participant is not named. |
+| `ErrFROSTDKGInvalidPOP` | A proof of possession is invalid, or `FROSTDKGCoordinatorRound1` got a `nil` message or commitment. The participant is not named. |
 | `ErrIdentityElementInCommitment` | The first element of a commitment is the identity |
-| `ErrFROSTDKGCommitmentMismatch` | The coordinator's message is missing or has a different commitment for this participant |
+| `ErrFROSTDKGCommitmentMismatch` | The coordinator's message has a different commitment for this participant, or `FROSTDKGParticipantRound2` got a `nil` coordinator message |
 | `ErrFROSTDKGShareVerificationFailed` | The summed share does not match the commitments. The sender is not named. |
 | `*FaultyParticipantError` | The input of one participant is wrong, for example a commitment of the wrong length or a duplicate host public key. `ParticipantIndex` starts at 0. |
 | `*FaultyCoordinatorError` | The coordinator sent the wrong number of public nonces |
@@ -517,7 +517,8 @@ Refresh:
 |-------|---------|
 | `ErrInvalidThreshold` | `minSigners` is below 2, above `maxSigners`, or different from the original threshold |
 | `ErrInvalidShare` | `RefreshShare` got a share that does not match its commitment |
-| `*FaultyParticipantError` | A package or identifier is wrong or missing, or a share is invalid. `ParticipantIndex` holds the identifier, which starts at 1. It is 0 when the number of packages or identifiers is wrong, or when the identifier itself is 0. |
+| `*FaultyParticipantError` | A package or identifier is wrong or missing, or a share is invalid. `ParticipantIndex` holds the identifier, which starts at 1. It is 0 when the number of packages or identifiers is wrong, or when `RefreshDKGPart1` gets identifier 0. |
+| `ErrInvalidParticipantIndex` | `ComputeRefreshingShares`, `RefreshShare` or `RefreshDKGShares` got identifier 0 |
 
 Repair:
 

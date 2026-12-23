@@ -118,8 +118,8 @@ type Participant interface {
 ### Serialization
 
 `transport.NewSerializer` supports `json`, `msgpack`, `cbor`, `yaml`, `bson` and
-`toml`. The CLI flag `--codec` defaults to `json`. The libp2p coordinator always
-uses JSON, and MCP uses JSON-RPC.
+`toml`. The CLI flag `--codec` defaults to `json`. libp2p always uses JSON, and
+MCP uses JSON-RPC.
 
 ## Security
 

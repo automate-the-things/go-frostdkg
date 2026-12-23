@@ -18,8 +18,12 @@ written, on any protocol. For a walkthrough up to that point, see
 | [`config init`](#config-init) | Write a sample config file | No |
 | [`config show`](#config-show) | Print the loaded settings | No |
 | [`version`](#version) | Print build information | No |
+| [`completion`](#completion-and-help) | Print a shell completion script | No |
+| [`help`](#completion-and-help) | Print help for a command | No |
 
-No command takes positional arguments. `--help` works on every command.
+Only `help` takes positional arguments. The commands from `coordinator` to
+`version` ignore extra ones without a message. `--help` works on every command.
+`frostdkg` and `frostdkg config` on their own print help and exit 0.
 
 ## Build and install
 
@@ -89,10 +93,49 @@ TLS is required for network transports (use --tls-cert/--tls-key, or --insecure 
 | `http` | `host:port` | `host:port`, without `https://` | The CLI adds the scheme. It uses HTTPS when any TLS file is given |
 | `quic` | `host:port` (UDP) | `host:port` | Always needs TLS files. `--insecure` alone fails on both sides |
 | `unix` | Socket path | Same socket path | Always set both flags. The defaults are TCP addresses |
-| `libp2p` | `host:port` or multiaddr | Multiaddr ending in `/p2p/<peer-id>` | Copy the `Listening on:` value. Connections are always encrypted by libp2p. The coordinator ignores the TLS files |
+| `libp2p` | `host:port` or multiaddr | Multiaddr ending in `/p2p/<peer-id>` | Copy the `Listening on:` value. Connections are always encrypted by libp2p. TLS files do not affect the connection, but a participant fails if it cannot load them |
 
 Any other value, including `mcp` and `memory`, is rejected:
 `unsupported protocol: <name> (supported: grpc, http, quic, unix, libp2p)`.
+
+Start the coordinator in one terminal and a participant in another. On every
+protocol the participant ends with the "not implemented" error.
+
+`quic`, with the certificate that `frostdkg certgen` writes. For `grpc`, change
+only `--protocol`:
+
+```bash
+frostdkg coordinator --protocol quic --threshold 2 --participants 3 \
+  --tls-cert ./certs/localhost.crt --tls-key ./certs/localhost.key
+
+frostdkg participant --protocol quic --coordinator localhost:9000 \
+  --id 0 --threshold 2 --output share0.json \
+  --tls-cert ./certs/localhost.crt --tls-key ./certs/localhost.key \
+  --tls-ca ./certs/localhost.crt
+```
+
+`unix`, on one machine:
+
+```bash
+frostdkg coordinator --protocol unix --listen ./frostdkg.sock \
+  --threshold 2 --participants 3 --insecure
+
+frostdkg participant --protocol unix --coordinator ./frostdkg.sock \
+  --id 0 --threshold 2 --output share0.json --insecure
+```
+
+`libp2p`, with the address that the coordinator prints:
+
+```bash
+frostdkg coordinator --protocol libp2p --threshold 2 --participants 3 --insecure
+
+frostdkg participant --protocol libp2p \
+  --coordinator /ip4/127.0.0.1/tcp/9000/p2p/<peer-id> \
+  --id 0 --threshold 2 --output share0.json --insecure
+```
+
+For `http`, see the examples under [coordinator](#coordinator) and
+[participant](#participant).
 
 For how each transport works, see
 [DKG transports](../dkg-transports/engineering.md).
@@ -158,6 +201,10 @@ Joins a session. It always ends in an error, because no protocol runs the DKG.
 | `--hostpubkeys` | string | empty | No | **Not implemented.** Any value is an error |
 | `--listen` | string | empty | No | `libp2p` only. Local listen address, as `host:port` or multiaddr. If empty, an ephemeral port on all interfaces |
 | `--timeout` | int | `300` | No | Seconds allowed for the whole command |
+
+On `grpc`, `unix` and `quic`, the coordinator rejects an `--id` that is already
+connected or not below its `--participants`. On `http` and `libp2p` it ignores
+`--id` and numbers participants in the order they join.
 
 A key passed with `--hostkey` is visible in the process list and shell history.
 
@@ -277,6 +324,15 @@ Key share is VALID
 `Timestamp:` is added when it is above 0. `Group key verification: OK` is printed
 first when `--group-key` matches. `--verbose` prints each check.
 
+To check that several files belong to the same group, compare them all with the
+public key from one of them. This example needs `jq`:
+
+```bash
+GROUP_KEY=$(jq -r .threshold_pubkey share0.json)
+frostdkg verify --share share1.json --group-key "$GROUP_KEY"
+frostdkg verify --share share2.json --group-key "$GROUP_KEY"
+```
+
 ## config init
 
 Writes a commented sample config file.
@@ -296,6 +352,8 @@ Parts of the generated text do not match the CLI:
 
 - It lists `mcp` and `memory` as protocols. The CLI rejects both.
 - It says flags override its values. The commands do not read those values at all.
+- It sets `coordinator.listen` to `0.0.0.0:9000`. The flag default is `127.0.0.1:9000`.
+- It leaves out `participant.listen`, the only setting a command reads.
 - The printed `export FROSTDKG_CONFIG=...` hint has no effect. Use `--config`.
 
 ## config show
@@ -308,7 +366,9 @@ frostdkg --config ./config.yaml config show
 ```
 
 Output is one `key: value` line per top-level key, in no fixed order. Nested
-settings appear as `map[...]`. `Loaded from:` names the config file.
+settings appear as `map[...]`. `Loaded from:` names the config file. With
+`--config` it appears even if that file is missing or invalid; use `--verbose`
+to confirm that the file was read.
 **A `participant.hostkey` value is printed in clear text.**
 
 ## version
@@ -322,6 +382,19 @@ frostdkg version
 
 A binary built without `make` reports `dev` for the version and `unknown` for
 the commit and build date.
+
+## completion and help
+
+`frostdkg completion <shell>` prints a completion script for `bash`, `zsh`,
+`fish` or `powershell`. `--no-descriptions` (bool, default `false`) leaves out
+the descriptions. `frostdkg completion <shell> --help` explains how to load the
+script.
+
+```bash
+frostdkg completion bash > frostdkg.bash
+```
+
+`frostdkg help <command>` prints the same text as `frostdkg <command> --help`.
 
 ## Configuration
 

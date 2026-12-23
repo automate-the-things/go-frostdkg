@@ -13,7 +13,7 @@ All files need both build tags, `integration` and `pkcs11`.
 | `TestCLIHelpOutput` | `frostdkg --help` works. Skips without a binary or if the command fails. |
 | `TestCLIVersionOutput` | `frostdkg version` works. Skips without a binary or if the command fails. |
 
-Every other test always skips with a `TODO` message. That includes key generation, DKG, share storage, threshold signing, key refresh, share repair, mixed software and HSM participants, and all PKCS#11 CLI tests.
+Every other test always skips with a `TODO` message. Some skip in their subtests, so Go reports the parent test as passed. That includes key generation, DKG, share storage, threshold signing, key refresh, share repair, mixed software and HSM participants, and all PKCS#11 CLI tests.
 
 `AllCiphersuites()` in `pkcs11_test.go` lists `FROST-P384-SHA384-v1`, which `pkg/dkg` does not support.
 
@@ -48,4 +48,4 @@ make coverage-pkcs11   # writes coverage/pkcs11.out and coverage/pkcs11.html
 ## Troubleshooting
 
 - **Module not found:** set `PKCS11_MODULE` to the path of `libsofthsm2.so` on your system.
-- **CLI tests skip:** set `FROSTDKG_BINARY` to an absolute path.
+- **CLI tests skip:** run `make build-cli`, then set `FROSTDKG_BINARY` to the absolute path of `bin/frostdkg`. The tests do not look in `bin/`.

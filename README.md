@@ -177,7 +177,8 @@ func run(threshold, n int) error {
 		if err != nil {
 			return err
 		}
-		// out.SecretShare is this participant's secret. Store it safely.
+		// out.SecretShare is this participant's secret. Store it safely before
+		// run returns: the deferred states2[i].Zeroize() clears out.
 		fmt.Printf("participant %d: group key %x\n", i, pubkey)
 	}
 	return nil

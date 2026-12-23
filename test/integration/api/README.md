@@ -49,7 +49,7 @@ type TestAction interface {
 | `JoinSessionAction` | Connects a participant |
 | `WaitForParticipantsAction` | Waits until the participants have joined |
 | `RunDKGAction` | Calls `RunDKG` for one participant |
-| `VerifyResultAction` | Checks the size and count of the result fields |
+| `VerifyResultAction` | Checks the session ID, the size and count of the keys and shares, and that recovery data is present |
 | `CompareResultsAction` | Checks that participants agree on the shared fields |
 | `DisconnectParticipantAction` | Disconnects a participant |
 | `StopCoordinatorAction` | Stops the coordinator |

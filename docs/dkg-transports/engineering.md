@@ -21,6 +21,18 @@ A transport connects one coordinator to the participants of a DKG session and ca
 
 No coordinator verifies DKG messages, combines them cryptographically or produces a certificate. On every network transport the last step is `return nil, transport.ErrDKGNotImplemented`. MCP wraps the error and libp2p returns it inside a `SessionError`, so test it with `errors.Is`.
 
+They differ in where they fit:
+
+| Transport | Suits |
+|---|---|
+| gRPC | Services that connect directly over TCP |
+| HTTP | Networks with proxies, and clients that poll |
+| QUIC | Networks where UDP is open and connections are unreliable |
+| Unix socket | Processes on one machine |
+| libp2p | Peers identified by a peer ID, without certificate files |
+| MCP | Trying the tool interface from an AI assistant |
+| Memory | Tests |
+
 The CLI offers `grpc`, `http`, `quic`, `unix` and `libp2p`. MCP and memory are library-only. See the [CLI reference](../dkg/cli.md).
 
 ## Interfaces
@@ -79,11 +91,17 @@ func runCoordinator(ctx context.Context) error {
 	if err := server.Start(ctx); err != nil {
 		return err
 	}
-	defer func() { _ = server.Stop(context.Background()) }()
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = server.Stop(stopCtx)
+	}()
 
 	return server.WaitForParticipants(ctx, 3)
 }
 ```
+
+Give `Stop` a context with a timeout. The gRPC server waits for open streams to end, and closes them only when the context ends.
 
 A participant. gRPC joins inside `RunDKG`, so the coordinator counts this participant until it disconnects. `RunDKG` then fails:
 
@@ -143,14 +161,14 @@ Constructors: `NewGRPCConfig`, `NewHTTPConfig`, `NewQUICConfig`, `NewUnixConfig`
 
 | Transport | Server | Client |
 |---|---|---|
-| gRPC, HTTP | Optional. On only if both certificate and key are set | On if a certificate or CA is set (HTTP: if any TLS field is set) |
+| gRPC, HTTP | Optional. Set both certificate and key | On if a certificate or CA is set (HTTP: if any TLS field is set) |
 | QUIC | Required: certificate and key, else `ErrTLSRequired` | Required: certificate or CA, else `ErrTLSRequired` |
 | Unix socket | Never, with `NewUnixServer` | Never, with `NewUnixClient` |
 | libp2p | Always encrypted with libp2p Noise or TLS, keyed to the peer ID. Certificate files are loaded but not used on connections | Same |
 | MCP | None | None |
 | Memory | Not applicable | Not applicable |
 
-**A gRPC or HTTP server with a certificate but no key, or the reverse, starts without encryption and reports no error.** `Config.Validate` catches this.
+**For gRPC and HTTP, always set the certificate and the key together, and call `Config.Validate` before you start the server.**
 
 Where file-based TLS is on, the minimum and maximum version is TLS 1.3. A CA on the server requires a valid client certificate from every client. See the [TLS package](../../pkg/transport/tls/README.md).
 
@@ -176,7 +194,7 @@ Where file-based TLS is on, the minimum and maximum version is TLS 1.3. A CA on 
 `NewQUICServer(cfg, sessionCfg)`, `NewQUICClient(cfg)`. The behaviour matches gRPC, with these differences:
 
 - ALPN is `frostdkg-quic`. 0-RTT is disabled.
-- Each message is a 4-byte big-endian length and a serialized `Envelope`. Larger than `MaxMessageSize` gives `ErrMessageTooLarge`.
+- Each message is a 4-byte big-endian length and a serialized `Envelope`. Sending more than `MaxMessageSize` gives the sender `ErrMessageTooLarge`.
 - Session info does not include the participant index.
 - `Disconnect` is final. A later `Connect` returns `ErrSessionClosed`.
 
@@ -204,9 +222,10 @@ Where file-based TLS is on, the minimum and maximum version is TLS 1.3. A CA on 
 `NewP2PCoordinator(sessionID, sessionCfg, hostCfg)`, `NewP2PParticipant(hostCfg)`, and `...FromTransportConfig` variants.
 
 - The protocol ID is `/frost-dkg/1.0.0`. The message limit is 10 MiB, not `Config.MaxMessageSize`.
-- `NewP2PCoordinatorFromTransportConfig` listens on port 9000 unless told otherwise. `NewP2PCoordinator` with a nil or default `HostConfig`, and participants, use a random port.
+- `NewP2PCoordinatorFromTransportConfig` listens on port 9000 unless told otherwise. `NewP2PCoordinator` and `NewP2PParticipant` with a nil or default `HostConfig` use a random port.
+- For `NewP2PParticipantFromTransportConfig`, `Config.Address` is the participant's own listen address, not the coordinator's. Leave it empty for a random port, and pass the coordinator's address to `Connect`.
 - `Connect` needs a full multiaddress ending in `/p2p/<peer-id>`. `Address()` returns one.
-- The coordinator gives each peer a permanent index in arrival order. It drops a message whose `SenderIdx` differs, with `ErrSenderIdentityMismatch`.
+- The coordinator gives each peer a permanent index in arrival order. It drops a message whose `SenderIdx` differs, and records `ErrSenderIdentityMismatch` internally. The sender gets no error.
 - The host starts listening in the constructor. Call `Stop` or `Disconnect` even if you never start or connect it.
 - `WaitForParticipants` accepts only the session's full participant count.
 
@@ -240,8 +259,8 @@ The shared sentinels are in `pkg/transport/errors.go`. The `tls` and `libp2p` pa
 | `ErrInvalidHostKey`, `ErrInvalidRandomness` | Wrong key or randomness size |
 | `ErrDuplicateParticipant` | Memory: the participant ID has already joined. On gRPC, Unix socket and QUIC the server detects a taken index, but the client gets a different error |
 | `ErrInvalidParticipantCount` | A session with fewer than one participant (libp2p, MCP, memory; the others return `ErrInvalidThreshold`), or `WaitForParticipants` with a count outside the session's range. There, MCP checks only the lower bound, HTTP does not check the count, and libp2p returns a plain error |
-| `ErrSessionTimeout` | The context ended in `WaitForParticipants`, or in `RunDKG` before session info arrived (gRPC, Unix socket, QUIC), or in QUIC `Stop`. In `WaitForParticipants`, HTTP returns the context error, libp2p wraps it in a `SessionError`, MCP and memory return `ErrConnectionTimeout` |
-| `ErrMessageTooLarge` | A QUIC message is over the limit. The other transports report their own errors |
+| `ErrSessionTimeout` | The context ended in `WaitForParticipants`, or in `RunDKG` before session info arrived (gRPC, Unix socket, QUIC; QUIC also stops waiting after `Config.Timeout`), or in QUIC `Stop`. In `WaitForParticipants`, HTTP returns the context error, libp2p wraps it in a `SessionError`, MCP and memory return `ErrConnectionTimeout` |
+| `ErrMessageTooLarge` | The QUIC message you send is over the limit. The other transports report their own errors |
 
 ## Persistence and observability
 

@@ -88,13 +88,38 @@ type Participant interface {
 | Error | When |
 |---|---|
 | `ErrNotConnected` | `Connect` did not succeed |
-| `ErrInvalidDKGParams` | `params` is nil |
+| `ErrInvalidDKGParams` | `params` is nil. MCP, memory: also when `HostPubkeys` is empty |
 | `ErrInvalidHostKey` | A host key has the wrong size. For a public key, all transports except HTTP and libp2p wrap it in a `ParticipantError` |
 | `ErrInvalidRandomness` | `Random` has the wrong size |
 | `ErrInvalidParticipantIndex` | The index does not fit the host public keys |
 | `ErrInvalidThreshold` | The threshold does not fit the host public keys |
 
+While gRPC, Unix sockets and QUIC wait for session info, `RunDKG` can also return `ErrSessionTimeout`, `ErrUnexpectedMessage` or a connection or stream error. On QUIC, an error message from the server becomes `ErrUnexpectedMessage`.
+
 The fields of `DKGParams` and `DKGResult` are in [Interfaces](engineering.md#interfaces).
+
+### Constructors
+
+Each one returns a pointer to its type and an error. `cfg` is a `*transport.Config`, `session` is a `*transport.SessionConfig`, and `host` is a `*libp2p.HostConfig`.
+
+| Package | Coordinator | Participant |
+|---|---|---|
+| `grpc` | `NewGRPCServer(cfg, session)`, `NewUnixServer(cfg, session)` | `NewGRPCClient(cfg)`, `NewUnixClient(cfg)` |
+| `quic` | `NewQUICServer(cfg, session)` | `NewQUICClient(cfg)` |
+| `http` | `NewHTTPServer(cfg, session, sessionID string)` | `NewHTTPClient(cfg)` |
+| `libp2p` | `NewP2PCoordinator(sessionID string, session, host)`, `NewP2PCoordinatorFromTransportConfig(sessionID string, cfg, session)` | `NewP2PParticipant(host)`, `NewP2PParticipantFromTransportConfig(cfg)` |
+| `mcp` | `NewMCPServer(sessionID string, session, transportType TransportType, address string)` | `NewMCPClient(participantID string, transportType TransportType)` |
+| `memory` | `NewMemoryCoordinator(sessionID string, session)` | `NewMemoryParticipant(participantID string)` |
+
+| Constructor error | When |
+|---|---|
+| `ErrInvalidConfig` | A `cfg` or `session` is nil, or a required ID is empty. For an empty session ID, `NewHTTPServer` returns a plain error instead. A nil `host` is allowed and selects the defaults |
+| `ProtocolError` | gRPC, Unix socket, QUIC: `Config.Protocol` is for another transport. MCP: unknown transport type |
+| `ErrInvalidThreshold` | The threshold does not fit the participant count |
+| `ErrInvalidParticipantCount` | libp2p, MCP, memory: fewer than one participant |
+| `SerializerError` | gRPC, Unix socket, HTTP, QUIC: unknown `CodecType` |
+| `TLSError` | `NewQUICServer` without a certificate and key: it wraps `ErrTLSRequired`. `NewHTTPClient`: the TLS files do not load |
+| `ErrInvalidAddress` | `NewMCPServer` over HTTP without an address. The libp2p `...FromTransportConfig` functions wrap it in a `ConnectionError` |
 
 ## Message envelope
 
@@ -102,7 +127,7 @@ The fields of `DKGParams` and `DKGResult` are in [Interfaces](engineering.md#int
 
 | Key | CBOR key | Go field and type | Protobuf field | Meaning |
 |---|---|---|---|---|
-| `session_id` | 1 | `SessionID string` | `string session_id = 1` | Session ID. Empty in a join message |
+| `session_id` | 1 | `SessionID string` | `string session_id = 1` | Session ID. Empty in a join message on gRPC, Unix sockets and QUIC |
 | `type` | 2 | `Type MessageType` (`uint8`) | `MessageType type = 2` | A value from [Message types](#message-types) |
 | `sender_idx` | 3 | `SenderIdx int` | `int32 sender_idx = 3` | Zero-based participant index. `-1` for the coordinator |
 | `payload` | 4 | `Payload []byte` | `bytes payload = 4` | The serialized message |
@@ -121,7 +146,7 @@ The fields of `DKGParams` and `DKGResult` are in [Interfaces](engineering.md#int
 - There is no codec negotiation. On gRPC, Unix sockets and QUIC, both sides must set the same `CodecType`.
 - JSON, MessagePack, YAML and BSON use the keys in the tables on this page. CBOR uses the integer keys. TOML uses the Go field names.
 - JSON writes a byte field as standard base64, except on MCP.
-- Fields that are not set stay in the message, as zero or null.
+- In JSON, fields that are not set stay in the message, as zero, an empty string or null.
 
 `transport.Serializer` does the encoding:
 
@@ -221,9 +246,9 @@ When the server ends a stream with an error, the client sees gRPC status `Unknow
 | `ErrUnexpectedMessage` | A message arrives before the join |
 | `ErrDuplicateParticipant` | The index is taken |
 | Text only | The index is out of range |
-| `ErrSessionClosed` | The server stops |
+| `ErrSessionClosed` | A stream or message arrives while the server is stopping |
 
-On QUIC, the same service errors arrive as a type 9 message with `code` 1 and the error text.
+On QUIC, the first three errors arrive as a type 9 message with `code` 1 and the error text. A message that the server cannot read gives the text of `ErrInvalidMessage` in the same way. When a QUIC server stops, it closes the connection.
 
 ## HTTP endpoints
 
@@ -263,7 +288,7 @@ The JSON-RPC method is the tool name. The server has no `initialize`, `tools/lis
 
 | Transport | Endpoint | Behavior |
 |---|---|---|
-| `TransportStdio` (`stdio`) | stdin and stdout | One JSON object per line |
+| `TransportStdio` (`stdio`) | stdin and stdout | One JSON object per line. A line must be shorter than 64 KiB |
 | `TransportHTTP` (`http`) | `POST /jsonrpc` | 200 with a response, also for a JSON-RPC error. 204 for a notification. 400 if the body cannot be read or is over 1 MiB. 405 for other methods |
 | | `GET /tools` | 200 with `{"tools":[...]}`. Each tool has `name`, `description` and `inputSchema`. 405 for other methods |
 
@@ -281,7 +306,7 @@ A request with a missing or null `id` is a notification: the tool runs, and the 
 
 ### Tool inputs
 
-Byte values are hex strings.
+Byte values are hex strings. "Required" is what the published tool schema says. The server does not check `ciphersuite`.
 
 | Tool | Input | Type | Required |
 |---|---|---|---|
@@ -320,7 +345,7 @@ Byte values are hex strings.
 | `dkg_get_result` | `session_id`, `threshold_pubkey`, `public_shares`, `recovery_data`, `status`. The key values are placeholders | 1000, 1001, 1004 |
 | `dkg_list_sessions` | `sessions`: an array of `session_id`, `threshold`, `num_participants`, `current_participants`, `status`, `ciphersuite` | 1000 |
 
-A submit `status` is `received` or `complete`. `waiting_for` is the number of missing submissions and is left out at zero. A session `status` is `created`, `waiting_participants`, `round1`, `round2`, `certeq`, `completed` or `failed`.
+A submit `status` is `received` or `complete`. `waiting_for` is the number of missing submissions and is left out at zero. A session `status` is `created`, `waiting_participants`, `round1`, `round2`, `certeq` or `completed`. `completed` means that all signatures were submitted, not that a DKG ran. `failed` is defined but never set.
 
 ### JSON-RPC error codes
 
@@ -330,7 +355,7 @@ A submit `status` is `received` or `complete`. `waiting_for` is the number of mi
 | -32600 | `JSONRPCInvalidRequest` | `jsonrpc` is not `"2.0"`, or `method` is empty |
 | -32601 | `JSONRPCMethodNotFound` | Unknown tool |
 | -32602 | `JSONRPCInvalidParams` | Defined, not sent. Invalid parameters give 1000 |
-| -32603 | `JSONRPCInternalError` | An error without a tool code |
+| -32603 | `JSONRPCInternalError` | An error without a tool code. No current tool causes it |
 | 1000 | `ErrorCodeInvalidParams` | Invalid parameters |
 | 1001 | `ErrorCodeSessionNotFound` | Unknown session |
 | 1002 | `ErrorCodeSessionExists` | The session ID is taken |
@@ -420,11 +445,13 @@ The package has no sentinels. `ToolError` (`Code`, `Message`) is the server-side
 
 These values are separate from the ones in `pkg/transport`, also where the names match. When a gRPC, HTTP or QUIC endpoint cannot load its TLS files, the `TLSError` wraps one of them.
 
-`ErrCertificateNotFound`, `ErrKeyNotFound`, `ErrCANotFound`, `ErrInvalidCertificate`, `ErrInvalidKey`, `ErrCertKeyMismatch`, `ErrInvalidCAPool`, `ErrEmptyCertificate`, `ErrEmptyKey`.
+`ErrCertificateNotFound`, `ErrKeyNotFound`, `ErrCANotFound`, `ErrInvalidCertificate`, `ErrInvalidKey`, `ErrCertKeyMismatch`, `ErrInvalidCAPool`, `ErrEmptyCertificate`, `ErrEmptyKey`. `ErrInvalidKey` and `ErrCertKeyMismatch` are reserved.
 
 ### `pkg/transport/libp2p`
 
-These belong to the [optional components](../../pkg/transport/libp2p/README.md#optional-components). The DKG coordinator and participant do not return them.
+These belong to the [optional components](../../pkg/transport/libp2p/README.md#optional-components). The DKG coordinator and participant do not return them, with one exception: their constructors can return a wrapped `ErrInvalidPoolConfig` or `ErrInvalidQoSConfig` if `HostConfig` turns on the pool or QoS with invalid settings.
+
+These are reserved: `ErrPeerConnectionLimitReached`, `ErrHealthCheckFailed`, `ErrNoBootstrapPeers`, `ErrInvalidRendezvous`, `ErrAdvertiseFailed`, `ErrMetricsNotStarted`, `ErrMetricsRegistrationFailed`, `ErrMetricsServerShutdown`, `ErrPubSubAckTimeout`, `ErrRelayConnectionFailed`, `ErrRelayReservationFailed`, `ErrRelayReservationExpired`, `ErrInvalidRelayAddress` and `ErrRelayHopLimitExceeded`.
 
 | Component | Errors |
 |---|---|

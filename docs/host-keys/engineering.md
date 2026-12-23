@@ -13,7 +13,7 @@ No network transport runs these functions. `RunDKG` returns `transport.ErrDKGNot
 
 | API | Shares | Agreement check |
 |-----|--------|-----------------|
-| `FROSTDKGParticipantRound1` and related | Returned to the caller unencrypted | None |
+| `FROSTDKGParticipantRound1` and related | Returned to the caller unencrypted | Returns the CertEq input; you run CertEq |
 | `FROSTDKGEnc...` | Share encryption layer applied; the requirement above still holds | Returns the CertEq input; you run CertEq |
 | `FROSTDKGFull...` | Share encryption layer applied; the requirement above still holds | CertEq included |
 

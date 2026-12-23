@@ -31,7 +31,7 @@ func findPeers(ctx context.Context, bootstrap, sessionID string) ([]peer.AddrInf
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = h.Close() }() // also stops the advertisement
+	defer func() { _ = h.Close() }() // also stops advertising
 
 	d := h.Discovery()
 	if err := d.AdvertiseSession(ctx, sessionID); err != nil {
@@ -45,21 +45,9 @@ The package clause and imports are left out. `context` is from the standard libr
 
 To use a host you already have, call `NewDiscoveryService(dkgHost.Host(), cfg)` and then `Start(ctx)`.
 
-## Configuration
+Configuration fields, defaults, methods and errors are in the [API reference](api.md).
 
-`DiscoveryConfig`, with defaults from `DefaultDiscoveryConfig()`:
-
-| Field | Default | Meaning |
-|---|---|---|
-| `Mode` | `DHTModeAuto` | See below |
-| `BootstrapPeers` | none | Peers to connect to at start (`[]peer.AddrInfo`) |
-| `AdvertiseTTL` | 10 min | Lifetime of an advertisement |
-| `RefreshInterval` | 30 s | How often the routing table is refreshed |
-| `FindPeersTimeout` | 30 s | Limit for one lookup |
-| `EnableAutoRefresh` | `true` | Refresh the DHT routing table. Does not repeat lookups |
-| `MaxPeers` | 100 | Peers returned per lookup |
-
-`DiscoveryHostConfig` embeds `*HostConfig` and adds `EnableDHT`, `DHTMode`, `BootstrapPeers` (`[]string`), `AdvertiseTTL`, `RefreshInterval` and `EnableAutoRefresh`. `EnableDHT` is `false` by default, and `Discovery()` then returns nil.
+## Modes
 
 | Mode | Behaviour |
 |---|---|
@@ -69,41 +57,17 @@ To use a host you already have, call `NewDiscoveryService(dkgHost.Host(), cfg)` 
 
 Use server mode for stable hosts that others can reach. Use client mode for hosts behind NAT or hosts that only look up names.
 
-## Methods
-
-| Method | Behaviour |
-|---|---|
-| `Start(ctx)`, `Stop(ctx)` | `Stop` waits up to 10 seconds. A stopped service cannot be restarted |
-| `AdvertiseSession`, `AdvertiseCoordinator`, `AdvertiseCiphersuite` `(ctx, id) error` | Advertise in the background until `ctx` ends or the advertisement is stopped |
-| `StopAdvertising(rendezvous)`, `StopAdvertisingSession(id)`, `StopAdvertisingCoordinator(id)` | Stop one advertisement |
-| `FindSessionPeers`, `FindCoordinator`, `FindCiphersuitePeers` `(ctx, id) ([]peer.AddrInfo, error)` | Look up a name. Leaves out this host and peers without addresses |
-| `GetCachedPeers(rendezvous)`, `ClearCache()` | Read or clear the last result for each full DHT name |
-| `ConnectToPeer(ctx, peerInfo)` | Connect the host to a peer |
-| `IsStarted()`, `IsClosed()`, `ActiveAdvertisements()` | State |
-| `DHT()`, `Host()`, `RoutingDiscovery()` | The underlying libp2p objects |
-
 ## Behaviour to plan for
 
 - **A nil error from an advertise call does not mean the record was published.** Publishing runs in the background and its failure is not reported.
+- **Stopping an advertisement does not withdraw it.** It only stops publishing the record again. Lookups can return this host until the DHT peers that store the record drop it. `AdvertiseTTL` does not shorten that time.
+- The context you pass to `Start` or `NewHostWithDiscovery` must live as long as the service. The DHT keeps using it, so do not pass one with a short timeout.
 - `Start` fails if you give bootstrap peers and none can be reached. With no bootstrap peers it succeeds, and the DHT is empty until a peer connects.
 - An empty lookup result is not an error. Records take time to spread, so retry. `GetCachedPeers` gives the last result without a new lookup.
 - Give more than one bootstrap peer. `Start` succeeds if at least one can be reached.
 - Use a unique session ID for each session. Peers that share an ID also share a name in the DHT.
 - Pass a context with a timeout to `ConnectToPeer`, which sets no limit of its own. Lookups stop after `FindPeersTimeout`. The context of an advertise call must live as long as the advertisement.
 - `AdvertiseCoordinator` advertises the host of the discovery service. `P2PCoordinator` does not expose its own host, so a lookup does not return the address that `P2PParticipant.Connect` needs. Pass that address yourself.
-
-## Errors
-
-| Error | When |
-|---|---|
-| `ErrDHTNotStarted` | A call that needs the DHT before `Start` |
-| `ErrDHTAlreadyStarted` | A second `Start` |
-| `ErrDHTClosed` | `Start`, `Stop`, or an advertise, find or connect call after `Stop` |
-| `ErrDHTBootstrapFailed` | The DHT could not start, or no bootstrap peer was reachable |
-| `ErrInvalidSessionID`, `ErrInvalidCiphersuite` | An empty name |
-| `ErrFindPeersFailed` | A lookup could not start |
-
-`ErrNoBootstrapPeers`, `ErrAdvertiseFailed` and `ErrInvalidRendezvous` are defined but never returned.
 
 ## Security
 

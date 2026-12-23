@@ -490,7 +490,7 @@ For which errors end a session, see [Error semantics](engineering.md#error-seman
 | `ErrInvalidMessageLength` | `dkg: invalid message length` | Reserved |
 | `ErrSecShareSum` | `dkg: secret share sum error` | Reserved |
 | `ErrDuplicateHelper` | `dkg: duplicate helper index` | Repair helper listed twice |
-| `ErrIdentityElementInCommitment` | `dkg: identity element in commitment` | Commitment contains the identity element |
+| `ErrIdentityElementInCommitment` | `dkg: identity element in commitment` | Constant term of a commitment is the identity element |
 | `ErrFROSTDKGInvalidThreshold` | `frostdkg: invalid threshold` | `t` out of range |
 | `ErrFROSTDKGInvalidParticipantCount` | `frostdkg: invalid participant count` | `n` over the maximum, or a list with the wrong length |
 | `ErrFROSTDKGShareVerificationFailed` | `frostdkg: share verification failed` | Received shares do not match the commitments |
@@ -500,9 +500,9 @@ For which errors end a session, see [Error semantics](engineering.md#error-seman
 | `ErrUnsupportedCiphersuite` | `frostdkg: unsupported ciphersuite` | No key exchange for the ciphersuite |
 | `ErrUnknownCiphersuite` | `signer: unknown ciphersuite` | Ciphersuite not in the [list](#setup-and-ciphersuites) |
 | `ErrSigningFailed` | `signer: signing failed` | Signer could not sign |
-| `ErrVerificationFailed` | `signer: verification failed` | Verification could not finish |
+| `ErrVerificationFailed` | `signer: verification failed` | Signature does not match the message and public key |
 | `ErrInvalidPublicKey` | `signer: invalid public key` | Public key does not decode |
-| `ErrInvalidSignature` | `signer: invalid signature` | Signature is missing or invalid |
+| `ErrInvalidSignature` | `signer: invalid signature` | Signature is missing, has the wrong length or does not decode. The Schnorr signers also return it for a public key of the wrong length. |
 | `ErrInvalidCertificateLength` | `certeq: invalid certificate length` | Certificate has the wrong length. Also matches `*CertificateLengthError`. |
 | `ErrInvalidSignatureInCertificate` | `certeq: invalid signature in certificate` | Reserved. Match `*InvalidSignatureError` instead. |
 | `ErrInvalidHostPubkey` | `certeq: invalid host public key` | Reserved |

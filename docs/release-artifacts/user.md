@@ -10,6 +10,11 @@ Each version tag, such as `v0.3.0-alpha`, produces a
 **`frostdkg` cannot finish a distributed key generation (DKG), however you
 install it.** See [Getting started](../dkg/user.md) for what it can do.
 
+> **Warning: do not use a key from a version before `0.3.0-alpha`.** In those
+> versions, joining a session over a network reports success and returns a fixed,
+> publicly known value instead of a key. From `0.3.0-alpha` on it returns an
+> error. The [changelog](../../CHANGELOG.md) has the details.
+
 ## Release files
 
 File names use the version without the leading `v`.
@@ -96,6 +101,9 @@ docker run --rm ghcr.io/jeremyhahn/frostdkg:0.1.1-alpha --help
 
 The newest published image is `0.1.1-alpha`. Versions `0.2.0-alpha` and
 `0.3.0-alpha` have no image: use a binary or build from source.
+
+The warning above applies to this image. Use it only for `certgen`, or to try out
+connections.
 
 | Property | Value |
 |----------|-------|

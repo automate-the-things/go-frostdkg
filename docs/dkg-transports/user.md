@@ -213,7 +213,7 @@ for some certificate file errors.
 | Protocol | Message contains | Cause and fix |
 |----------|------------------|---------------|
 | `quic` | `QUIC requires TLS configuration` | Pass `--tls-cert`, `--tls-key` and `--tls-ca` |
-| `http` | `https://https://` or `http://https://` | Remove the scheme from `--coordinator` |
+| `http` | `https://https//` or `http://https//` | Remove the scheme from `--coordinator` |
 | `http` | `health check failed with status 400` | The coordinator uses TLS and you do not. Pass the TLS files |
 | `http` | `server gave HTTP response to HTTPS client` | You use TLS and the coordinator does not. Restart it with `--tls-cert` and `--tls-key` |
 | `http`, `quic` | `certificate is valid for` | The name in `--coordinator` is not in the certificate. Run `certgen` again with that name in `--hosts` |

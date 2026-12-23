@@ -33,7 +33,7 @@ Each file is the program itself, not an archive. Checksums come in two forms:
 | File | Contents |
 |------|----------|
 | `<binary>.sha256` | SHA-256 checksum of that binary |
-| `checksums.txt` | The checksums of all the binaries |
+| `checksums.txt` | The checksums of all the binaries. A release can lack this file; the `.sha256` files are always the reference |
 
 A version that contains `alpha`, `beta` or `rc` is marked as a pre-release.
 

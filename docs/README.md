@@ -29,6 +29,7 @@ The `pkg/dkg` library runs a complete DKG. No network transport does, and neithe
 | [CertEq](certeq/engineering.md) | How participants confirm they agree on the result |
 | [Host keys](host-keys/engineering.md) | Share encryption, and host keys held in an HSM or TPM |
 | [Installing a release](release-artifacts/user.md) | Release binaries, the container image and source builds |
+| [Release engineering](release-artifacts/engineering.md) | How a version tag becomes release files and an image, for maintainers |
 | [FIPS build](fips-build/engineering.md) | Building with the Go FIPS 140-3 module |
 
 ## Package READMEs

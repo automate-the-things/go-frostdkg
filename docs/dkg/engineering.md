@@ -83,6 +83,12 @@ What each message carries:
 | `FROSTDKGFullParticipantMsg2` | `Signature` | CertEq signature over the session |
 | `FROSTDKGFullCoordinatorMsg2` | `Certificate` | All CertEq signatures |
 
+The message types have no encoding method. To send one, encode its fields yourself.
+Turn each `*VSSCommitment` into bytes with `ToBytes(cs.Group())`, and read it back
+with `VSSCommitmentFromBytes(cs.Group(), b, t)`. Every other field is already bytes.
+Send participant `i` only `EncShares[i]`. The receiver puts it at index `i` of an
+`EncShares` slice with `n` entries, because step 2 reads `EncShares[index]`.
+
 ### Encrypted and base variants
 
 ```go

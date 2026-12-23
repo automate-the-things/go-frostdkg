@@ -193,6 +193,7 @@ In a real deployment, each participant runs only its own steps, and your code se
 
 - Get every participant's host public key over a channel you trust before you start.
 - Send every message over a confidential, authenticated channel, such as mutual TLS 1.3.
+- Send participant `i` only its own entry of the coordinator's `EncShares`.
 - Use a coordinator that you trust.
 
 `HostKey` is an interface, so a host key can live in an HSM or TPM. See [Host keys](docs/host-keys/engineering.md). The package also has functions to refresh shares (`refresh.go`) and to repair a lost share (`repairable.go`).

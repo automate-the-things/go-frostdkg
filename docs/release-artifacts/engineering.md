@@ -60,7 +60,7 @@ repository.
 | Builder | A `golang` Alpine image. Downloads the modules and builds `./cmd/frostdkg` |
 | Final | An Alpine image with `ca-certificates`, the binary, and the user `frostdkg` with ID 1000 |
 
-The job builds the image locally and scans it with Trivy before it pushes anything.
+Before it pushes anything, the job builds a `linux/amd64` image and scans it with Trivy.
 The scan fails the job on a `HIGH` or `CRITICAL` vulnerability that has a fix. For the
 published platforms and tags, see
 [Run the container image](user.md#run-the-container-image).

@@ -28,7 +28,7 @@ Before the first step, every participant has a host key pair and the host public
 | Step | Who | Function | Sends |
 |------|-----|----------|-------|
 | 1 | Each participant | `FROSTDKGFullParticipantStep1` | `FROSTDKGFullParticipantMsg1` to the coordinator |
-| 2 | Coordinator | `FROSTDKGFullCoordinatorStep1` | `FROSTDKGFullCoordinatorMsg1` to every participant |
+| 2 | Coordinator | `FROSTDKGFullCoordinatorStep1` | To each participant: `EncCoordMsg` and only that participant's entry of `EncShares` |
 | 3 | Each participant | `FROSTDKGFullParticipantStep2` | `FROSTDKGFullParticipantMsg2` to the coordinator |
 | 4 | Coordinator | `FROSTDKGFullCoordinatorFinalize` | `FROSTDKGFullCoordinatorMsg2` to every participant |
 | 5 | Each participant | `FROSTDKGFullParticipantFinalize` | Nothing. Returns the output. |
@@ -310,7 +310,7 @@ func RefreshShare(
 1. The dealer calls `ComputeRefreshingShares`. It sends each `RefreshingShare` in secret to the participant named in `Identifier`, and the new `PublicKeyPackage` to everyone.
 2. Each participant calls `RefreshShare`. This changes only `SecretShare`. Take the new verifying shares from the new `PublicKeyPackage`.
 
-After either kind of refresh, use only new shares together. An old share does not work with new ones. Once every participant has its new share, destroy the old ones.
+After either kind of refresh, use only new shares together. An old share does not work with new ones. Destroy the old shares only after all participants confirm that they hold the same new `PublicKeyPackage`.
 
 This example refreshes the outputs of a DKG run:
 
@@ -392,7 +392,7 @@ func refresh(cs ciphersuite.Ciphersuite, outputs []*dkg.FROSTDKGOutput, threshol
 		if err != nil {
 			return nil, nil, err
 		}
-		newKeys[id], newPub = key, pub // pub is equal for every participant
+		newKeys[id], newPub = key, pub // all participants must hold the same pub
 	}
 	return newKeys, newPub, nil
 }

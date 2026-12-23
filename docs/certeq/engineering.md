@@ -79,7 +79,7 @@ Get a signer with `GetSigner(cs)` or `GetSignerByID(id)`. Both return `ErrUnknow
 
 Sizes are in bytes. `Ed25519Signer` is not standard EdDSA, so other Ed25519 libraries do not verify its signatures.
 
-The Schnorr signers derive the nonce from the secret key and the message. `P256Signer` uses `crypto/rand`.
+The Schnorr signers are deterministic. `P256Signer` uses `crypto/rand`.
 
 ## Example
 

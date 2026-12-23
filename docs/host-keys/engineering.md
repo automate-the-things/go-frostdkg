@@ -47,6 +47,8 @@ To work with other participants, an implementation must meet these rules:
 
 The Schnorr challenge is `H3(R || public_key || message)`. This is not EdDSA or BIP-340, so check that your device can produce it.
 
+Use a host key only for this protocol. Never sign other data with it.
+
 `VerifyHostKeySignature(cs, publicKey, message, signature)` checks a signature from any implementation.
 
 ## Software host key
@@ -78,6 +80,8 @@ Ciphertexts have no authentication tag. The recipient checks the sum of its shar
 ## Full protocol
 
 The caller must pass 32 fresh, secret bytes from `crypto/rand` as `random` to each participant's step 1. Never reuse the value.
+
+When you send the coordinator's first message, send participant `i` only `EncShares[i]`, not the whole slice.
 
 This example runs all parties in one process. In a real deployment each participant holds only its own host key.
 

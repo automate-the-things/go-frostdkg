@@ -80,7 +80,7 @@ The CertEq message is:
 
 | Transport | Encryption | Notes |
 |---|---|---|
-| gRPC, HTTP | TLS 1.3 when a certificate is configured, otherwise none | |
+| gRPC, HTTP | TLS 1.3 when both a certificate and a key are configured, otherwise none | |
 | QUIC | TLS 1.3, always | Configuration without TLS is rejected |
 | libp2p | Noise or libp2p TLS, always | Ties each participant index to its peer ID. Any peer may join until the session is full. |
 | Unix socket | None | `NewUnixServer` sets the socket's mode to `0600`. The CLI does not set it, so protect the socket's directory. |
@@ -190,9 +190,9 @@ state1, msg1, err := dkg.FROSTDKGFullParticipantStep1WithHostKey(
 
 ### Files
 
-- `certgen` writes private keys with mode `0600` and creates its output directory
+- `certgen` creates new private key files with mode `0600`, and creates its output directory
   with mode `0750`.
-- The CLI writes key share files with mode `0600`. It does so only after a
+- The CLI creates new key share files with mode `0600`. It does so only after a
   successful DKG, which no network transport reaches.
 - Store shares and backups encrypted, and limit who can read them.
 

@@ -147,7 +147,7 @@ func runParticipant(ctx context.Context, params *transport.DKGParams) error {
 
 Constructors: `NewGRPCConfig`, `NewHTTPConfig`, `NewQUICConfig`, `NewUnixConfig`, `NewMemoryConfig` and `NewTLSConfig`. For libp2p, set `Protocol` yourself. MCP does not use `Config`.
 
-`Config.Validate` checks the address form, that TLS files exist and come in pairs, and that limits are positive. **No transport constructor calls it.** Call it yourself for coordinator configs.
+`Config.Validate` checks the address form, that TLS files exist and come in pairs, and that limits are positive. Call it yourself before you create a coordinator.
 
 ### `transport.SessionConfig`
 
@@ -181,7 +181,7 @@ Where file-based TLS is on, the minimum and maximum version is TLS 1.3. A CA on 
 - One session per server. The ID is `SessionConfig.SessionID`, or a random `session-<hex>`.
 - The participant chooses its index and sends it in the join. The server rejects an index that is out of range or taken.
 - A message sent before the join is rejected with `ErrUnexpectedMessage`.
-- Every later message goes unchanged to all other participants.
+- The server relays later messages to the other participants. Do not send secrets through it.
 - A disconnect lowers the participant count. There is no automatic rejoin.
 - Both constructors also accept `ProtocolUnix`. The CLI uses them for its `unix` protocol.
 
@@ -209,7 +209,7 @@ Where file-based TLS is on, the minimum and maximum version is TLS 1.3. A CA on 
 | `GET /v1/sessions/{id}` | Returns session info |
 | `POST /v1/sessions/{id}/join` | Assigns the next index. 409 if full or the key already joined |
 | `POST /v1/sessions/{id}/round1`, `/round2` | Stores the message. Needs the `participant_idx` query parameter |
-| `GET /v1/sessions/{id}/round1`, `/round2` | 202 until all have submitted, then all messages. `/round2` needs `participant_idx` |
+| `GET /v1/sessions/{id}/round1`, `/round2` | 202 until all have submitted, then all messages. `/round2` needs `participant_idx`. Do not send secrets through these endpoints |
 | `POST /v1/sessions/{id}/certeq` | Stores a signature. Needs `participant_idx` |
 | `GET /v1/sessions/{id}/certificate` | Always 202. The server never makes a certificate |
 
@@ -368,7 +368,7 @@ func startMetrics(ctx context.Context) (*libp2p.MetricsCollector, error) {
 The [security page](../security.md) covers the whole project. For transports:
 
 - **Required:** DKG messages must travel over confidential, authenticated channels, and the coordinator must be trusted.
-- **Indexes are claims.** libp2p ties an index to an authenticated identity. On gRPC, Unix socket and QUIC, a participant can send a message under another index, even with mutual TLS.
+- **Indexes are claims.** Only libp2p ties an index to an authenticated identity. On other transports, do not use the index to identify a sender.
 - **Host keys are not proven.** A join carries a host public key, except on libp2p. No transport checks that the sender owns it.
 
 ## Errors

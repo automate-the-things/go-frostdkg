@@ -128,8 +128,8 @@ coordinator must be trusted.
 
 | Transport | Protection |
 |---|---|
-| gRPC | TLS 1.3 when a certificate is configured, otherwise plaintext |
-| HTTP | TLS 1.3 when a certificate is configured, otherwise plaintext |
+| gRPC | TLS 1.3 when both a certificate and a key are configured, otherwise plaintext |
+| HTTP | TLS 1.3 when both a certificate and a key are configured, otherwise plaintext |
 | QUIC | TLS 1.3, always required |
 | Unix socket | No TLS. `NewUnixServer` sets file mode `0600`; the CLI does not |
 | libp2p | Noise or libp2p TLS, always encrypted |

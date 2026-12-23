@@ -65,8 +65,8 @@ started with `GODEBUG=fips140=on`. The mode cannot change while the program runs
   does not test it.
 - **Not all cryptography here runs inside the Go module.** The DKG group
   arithmetic comes from the `go-frost` ciphersuites, and libp2p can secure its
-  connections with Noise. Both are third-party packages in
-  [go.mod](../../go.mod). FIPS mode does not validate them.
+  connections with Noise. Both come from modules outside the Go standard library,
+  listed in [go.mod](../../go.mod). FIPS mode does not validate them.
 - **No ciphersuite is refused.** All five stay available in FIPS mode. Choosing
   `FROST-P256-SHA256-v1` does not make a deployment compliant.
 

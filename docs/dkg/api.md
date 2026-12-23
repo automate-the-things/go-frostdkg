@@ -3,7 +3,7 @@
 > **Status: NORMATIVE** · Scope: exported identifiers of `pkg/dkg` · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-**Embedded Go is the only way to call this package.** No network transport and no CLI command completes a DKG: `RunDKG` returns `transport.ErrDKGNotImplemented`. Your application carries the messages.
+**Embedded Go is the only way to call this package.** No network transport and no CLI command completes a DKG: on every network transport, `RunDKG` returns `transport.ErrDKGNotImplemented`. Your application carries the messages.
 
 **Requirement:** DKG messages must travel over confidential, authenticated channels, and the coordinator must be trusted.
 
@@ -24,6 +24,7 @@ Package names in signatures:
 | `frost` | `github.com/jeremyhahn/go-frost/pkg/frost` |
 | `ciphersuite` | `github.com/jeremyhahn/go-frost/pkg/frost/ciphersuite` |
 | `group` | `github.com/jeremyhahn/go-frost/pkg/frost/group` |
+| `secmem` | `github.com/jeremyhahn/go-frost/pkg/secmem` |
 | `dkg.Round1Package` and similar, in [Refresh](#refresh) | `github.com/jeremyhahn/go-frost/pkg/frost/keygen/dkg` |
 
 Inputs with the same meaning everywhere:
@@ -168,7 +169,7 @@ func FROSTDKGEncCoordinatorRound1(cs ciphersuite.Ciphersuite, msgs []*FROSTDKGEn
 
 | Function | Does | Caller supplies | Errors |
 |----------|------|-----------------|--------|
-| `FROSTDKGEncCoordinatorRound1` | Returns the message for all participants, the output, the CertEq input and the encrypted shares by recipient. Works with both key forms. | All participant messages, host public keys | `ErrFROSTDKGInvalidParticipantCount`, `*FaultyParticipantError` (duplicate host public key), and those of [`FROSTDKGCoordinatorRound1`](#base-protocol-coordinator) |
+| `FROSTDKGEncCoordinatorRound1` | Returns the message for all participants, the output, the CertEq input and the encrypted shares by recipient. Works with both key forms. | All participant messages, host public keys | `ErrFROSTDKGInvalidParticipantCount`, `*FaultyParticipantError` (duplicate host public key), those of [`FROSTDKGCoordinatorRound1`](#base-protocol-coordinator), and go-frost errors |
 
 ### Encrypted protocol: messages and state
 
@@ -263,7 +264,7 @@ func RefreshShare(refreshingShare RefreshingShare, currentKeyPackage *frost.KeyP
 |----------|------|-----------------|--------|
 | `RefreshDKGPart1` | Starts a refresh between participants | Own identifier, number of remaining participants, unchanged threshold | `ErrInvalidThreshold`, `*FaultyParticipantError` (identifier 0), random source and go-frost errors |
 | `RefreshDKGPart2` | Creates one secret package per other participant | Own round 1 secret, round 1 packages of the others, keyed by sender | `*FaultyParticipantError` (package count or commitment length) |
-| `RefreshDKGShares` | Returns the new key package and public key package | Own round 2 secret, both rounds' packages from the others, the old packages | `ErrInvalidThreshold`, `ErrInvalidParticipantIndex`, `*FaultyParticipantError` (wrong count, missing package, invalid share, unknown identifier) |
+| `RefreshDKGShares` | Returns the new key package and public key package | Own round 2 secret, both rounds' packages from the others, the old packages | `ErrInvalidThreshold`, `ErrInvalidParticipantIndex`, `*FaultyParticipantError` (wrong count, missing package, invalid share, unknown identifier, or own new share does not match its public share) |
 | `ComputeRefreshingShares` | Dealer: creates the refreshing shares and the new public key package | Current public key package, unchanged threshold, identifiers of the remaining participants | `ErrInvalidThreshold`, `ErrInvalidParticipantIndex` (identifier 0), `*FaultyParticipantError` (wrong count, duplicate or unknown identifier), `ErrInvalidSeed`, random source errors |
 | `RefreshShare` | Participant: applies the dealer's share | Own refreshing share, current key package | `ErrInvalidParticipantIndex` (identifier 0), `ErrInvalidShare`, `ErrInvalidThreshold` |
 
@@ -284,7 +285,7 @@ func RepairShareStep3(sigmas []group.Scalar, participantIndex int, commitment *V
 
 | Function | Does | Caller supplies | Errors |
 |----------|------|-----------------|--------|
-| `RepairShareStep1` | Helper: splits its weighted share into one delta per helper | Indexes of all helpers, own index, own share, index of the lost share | `ErrInvalidThreshold` (fewer than 2 helpers), `ErrInvalidParticipantIndex`, `ErrDuplicateHelper`, `ErrZeroScalar`, random source errors |
+| `RepairShareStep1` | Helper: splits its weighted share into one delta per helper | Indexes of all helpers, own position in `helpers` (`myHelperIndex`, not the DKG index), own share, index of the lost share | `ErrInvalidThreshold` (fewer than 2 helpers), `ErrInvalidParticipantIndex`, `ErrDuplicateHelper`, `ErrZeroScalar`, random source errors |
 | `RepairShareStep2` | Helper: adds the deltas into a sigma | All deltas for this helper, including its own | None; returns nil for an empty list |
 | `RepairShareStep3` | Recovering participant: rebuilds the share | Sigmas of all helpers, own index, the group commitment. With a nil commitment the share is not checked. | `ErrInvalidShare` (no sigmas, or the share does not match), `ErrInvalidParticipantIndex` |
 
@@ -346,7 +347,7 @@ A nil `rng` means `crypto/rand`. In production, use the functions without `WithR
 | Function | Does | Caller supplies | Errors |
 |----------|------|-----------------|--------|
 | `NewSoftwareHostKey`, `NewSoftwareHostKeyWithRNG` | Creates a host key from a copy of `secretKey` | Secret key: 57 bytes for Ed448, 32 for the others | `ErrInvalidSecretKey`, `ErrUnknownCiphersuite`, go-frost errors |
-| `GenerateSoftwareHostKey`, `GenerateSoftwareHostKeyWithRNG` | Creates a new random host key | Ciphersuite | `ErrUnknownCiphersuite`, random source errors |
+| `GenerateSoftwareHostKey`, `GenerateSoftwareHostKeyWithRNG` | Creates a new random host key | Ciphersuite | `ErrUnknownCiphersuite`, random source errors, go-frost errors |
 | `NewSoftwareHostKeyGenerator`, `NewSoftwareHostKeyGeneratorWithRNG` | Creates a generator | Ciphersuite | None; an unknown ciphersuite fails on first use |
 | `VerifyHostKeySignature` | Verifies a signature made by `HostKey.Sign` | Public key, message, signature | `ErrInvalidSignature`, `ErrInvalidPublicKey`, `ErrVerificationFailed`, `ErrUnknownCiphersuite` |
 
@@ -525,7 +526,7 @@ Each type has an `Error() string` method with a pointer receiver.
 | `FaultyCoordinatorError` | `Reason string` | `dkg: coordinator is faulty: %s` | None |
 | `UnknownFaultyPartyError` (reserved) | `InvestigationData *ParticipantInvestigationData`, `Reason string` | `dkg: unknown faulty party: %s` | None |
 
-In the refresh functions, a `*FaultyParticipantError` for a wrong count has `ParticipantIndex` 0 and does not point to a participant. Read `Reason`.
+In the refresh functions, `ParticipantIndex` holds the go-frost identifier, which starts at 1. For a wrong count, or identifier 0 in `RefreshDKGPart1`, it is 0 and does not point to a participant. Read `Reason`.
 
 ```go
 func NewFaultyParticipantError(index int, reason string) *FaultyParticipantError
@@ -537,7 +538,7 @@ These constructors fill in the fields.
 
 ## Unused types
 
-No function in the package takes or returns these types. Do not build on them.
+No function in the package takes or returns these types, except that `NewUnknownFaultyPartyError` takes a `*ParticipantInvestigationData`. Do not build on them.
 
 | Type | Fields |
 |------|--------|

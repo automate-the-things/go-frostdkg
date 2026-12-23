@@ -5,7 +5,7 @@
 
 You can use discovery only from Go. No `frostdkg` flag, environment variable or configuration key switches it on. The package is `github.com/jeremyhahn/go-frostdkg/pkg/transport/libp2p`.
 
-Finding a peer does not run a DKG. `RunDKG` over libp2p returns `transport.ErrDKGNotImplemented`.
+**No network transport completes a DKG.** `RunDKG` returns `transport.ErrDKGNotImplemented` on every network transport, including libp2p. Finding a peer does not run a DKG.
 
 For an example, the choice of mode, and security, see [Peer discovery](engineering.md).
 

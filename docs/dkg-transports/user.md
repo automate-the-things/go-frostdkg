@@ -238,7 +238,7 @@ These follow `DKG execution failed:`.
 | `grpc`, `unix` | `transport: duplicate participant` | Another connected participant has this `--id`. Use a different one |
 | `quic` | `transport: unexpected message` | The coordinator refused the `--id`, for one of the two reasons above |
 | `grpc`, `unix`, `quic` | `serializer: unmarshal failed for codec` | Use the same `--codec` on both sides |
-| `http` | `HTTP 409: session full` | All places are taken, including by earlier runs. Restart the coordinator |
+| `http` | `session full` | All places are taken, including by earlier runs. Restart the coordinator |
 
 ## Next steps
 

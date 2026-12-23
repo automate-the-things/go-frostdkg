@@ -70,7 +70,7 @@ type Participant interface {
 | Method | Returns |
 |---|---|
 | `Connect` | nil when connected. `ErrAlreadyConnected` if it is already connected. Other errors are in the next table |
-| `Disconnect` | nil when disconnected. `ErrNotConnected` if it is not connected. libp2p returns nil on a repeated call |
+| `Disconnect` | nil when disconnected. `ErrNotConnected` if it is not connected. libp2p returns nil on a repeated call. For gRPC and Unix sockets, create a new client after `Disconnect` |
 | `RunDKG` | On every network transport: a nil result and an error. The error is `ErrDKGNotImplemented` once the parameter checks and the join succeed. Memory: a fixed test result |
 
 | Transport | What `Connect` does | Errors |
@@ -79,8 +79,8 @@ type Participant interface {
 | Unix socket | Same as gRPC | `ConnectionError` |
 | QUIC | Opens a connection and one stream | `ConnectionError`, `TLSError`, `ErrSessionClosed` after `Disconnect` |
 | HTTP | Calls `GET /v1/health` and expects 200 | `ConnectionError`. `NewHTTPClient` returns the `TLSError` |
-| libp2p | Opens a stream and waits up to 30 seconds for session info | `ConnectionError`, `ErrConnectionTimeout`, `ErrConnectionClosed`, the context error |
-| MCP | Stores the address. Uses no network | none |
+| libp2p | Opens a stream and waits up to 30 seconds for session info | `ConnectionError`, `ErrConnectionTimeout`, `ErrConnectionClosed`, the context error, or a `SerializerError` if the session info cannot be read |
+| MCP | Stores the address. Uses no network. `RunDKG` later uses this address as the session ID and, over HTTP, also as the base URL of `/jsonrpc`. Over HTTP the join therefore fails with `RPC error 1001` unless the session ID is that URL | none |
 | Memory | Joins the coordinator set with `SetCoordinator` | `ConnectionError` |
 
 `RunDKG` returns these errors before `ErrDKGNotImplemented`:
@@ -89,12 +89,12 @@ type Participant interface {
 |---|---|
 | `ErrNotConnected` | `Connect` did not succeed |
 | `ErrInvalidDKGParams` | `params` is nil. MCP, memory: also when `HostPubkeys` is empty |
-| `ErrInvalidHostKey` | A host key has the wrong size. For a public key, all transports except HTTP and libp2p wrap it in a `ParticipantError` |
+| `ErrInvalidHostKey` | A host key has the wrong size. For a public key, all transports except HTTP wrap it in a `ParticipantError`. libp2p checks only the secret key |
 | `ErrInvalidRandomness` | `Random` has the wrong size |
 | `ErrInvalidParticipantIndex` | The index does not fit the host public keys |
 | `ErrInvalidThreshold` | The threshold does not fit the host public keys |
 
-While gRPC, Unix sockets and QUIC wait for session info, `RunDKG` can also return `ErrSessionTimeout`, `ErrUnexpectedMessage` or a connection or stream error. On QUIC, an error message from the server becomes `ErrUnexpectedMessage`.
+While gRPC, Unix sockets and QUIC wait for session info, `RunDKG` can also return `ErrSessionTimeout`, `ErrUnexpectedMessage`, a `SerializerError` (for example, when the two sides use different codecs) or a connection or stream error. On QUIC, an error message from the server becomes `ErrUnexpectedMessage`.
 
 The fields of `DKGParams` and `DKGResult` are in [Interfaces](engineering.md#interfaces).
 
@@ -118,7 +118,7 @@ Each one returns a pointer to its type and an error. `cfg` is a `*transport.Conf
 | `ErrInvalidThreshold` | The threshold does not fit the participant count |
 | `ErrInvalidParticipantCount` | libp2p, MCP, memory: fewer than one participant |
 | `SerializerError` | gRPC, Unix socket, HTTP, QUIC: unknown `CodecType` |
-| `TLSError` | `NewQUICServer` without a certificate and key: it wraps `ErrTLSRequired`. `NewHTTPClient`: the TLS files do not load |
+| `TLSError` | `NewQUICServer` without a certificate and key: it wraps `ErrTLSRequired`. `NewHTTPClient` and the libp2p constructors: the TLS files do not load |
 | `ErrInvalidAddress` | `NewMCPServer` over HTTP without an address. The libp2p `...FromTransportConfig` functions wrap it in a `ConnectionError` |
 
 ## Message envelope
@@ -276,7 +276,7 @@ All paths start with `/v1`. `{id}` is the session ID.
 | 409 | The session is full, or the host public key has already joined |
 | 500 | The response cannot be serialized |
 
-- Error and 202 bodies are always a JSON `ErrorMessage`. Its `code` is the HTTP status.
+- Error and 202 bodies from the endpoints above are a JSON `ErrorMessage`. Its `code` is the HTTP status. A path outside `/v1/health` and `/v1/sessions` gets the plain-text 404 of Go's `net/http`.
 - `Content-Type` and `Accept` take `application/json`, `application/cbor` or `application/msgpack`. A missing or other value selects `Config.CodecType`. Send one type in `Accept`: a comma-separated list also selects `Config.CodecType`.
 - The body limit is `Config.MaxMessageSize`, or 1 MiB if not set.
 
@@ -503,8 +503,8 @@ If you pass your own `RelayServiceConfig`, set every field. Zero fields are not 
 | `EnqueueMessage(data []byte, peer.ID, transport.MessageType) error` | `ErrQueueFull` when `QueueSize` messages wait |
 | `DequeueMessage(ctx)` | `(*QueuedMessage, error)`. Blocks while the queue is empty |
 | `TryDequeueMessage()` | `*QueuedMessage`, or nil if the queue is empty |
-| `SetGlobalInLimit(int64)`, `SetGlobalOutLimit(int64)` | Change a global limit. 0 or less removes it |
-| `Stats()`, `QueueLength()`, `ResetStats()` | `QoSStats`: `TotalBytesIn`, `TotalBytesOut`, `DroppedMessages`, `QueueLength`, `PeerCount` |
+| `SetGlobalInLimit(int64)`, `SetGlobalOutLimit(int64)` | Change a global limit. 0 or less removes it. The burst becomes the smaller of `BurstSize` and the new limit |
+| `Stats()`, `QueueLength()`, `ResetStats()` | `Stats()` returns `QoSStats`: `TotalBytesIn`, `TotalBytesOut`, `DroppedMessages`, `QueueLength`, `PeerCount`. `QueueLength()` returns an `int`. `ResetStats()` returns nothing and sets the byte and dropped-message counters to 0 |
 | `PeerStats(peer.ID)` | `(PeerQoSStats, bool)`: `BytesIn`, `BytesOut`. Filled only if `MaxPeerBandwidth` is set |
 | `RemovePeer(peer.ID)` | Deletes the limits and counters of a peer |
 | `Close() error`, `IsClosed()` | A second `Close` returns `ErrQoSManagerClosed` |
@@ -542,7 +542,7 @@ The constants `DefaultMaxMessageSize`, `DefaultHeartbeatInterval`, `DefaultMessa
 | `LeaveSession(sessionID) error` | `ErrPubSubTopicNotFound` if not joined |
 | `Publish(ctx, sessionID, data) error` | `ErrPubSubInvalidMessage` for nil data, `ErrPubSubMessageTooLarge`, `ErrPubSubTopicNotFound` |
 | `PublishTargeted(ctx, sessionID, data, peer.ID) error` | Publishes a JSON `TargetedMessage` to every subscriber. Also `ErrPubSubInvalidPeer` for an empty peer ID |
-| `PublishWithAck(ctx, sessionID, data, msgID, timeout) error` | With acknowledgments off, the same as `Publish`. With them on, publishes a JSON `AckMessage`, waits for `timeout` and returns nil. No code sends or receives acknowledgments |
+| `PublishWithAck(ctx, sessionID, data, msgID, timeout) error` | With acknowledgments off, the same as `Publish`. With them on, publishes a JSON `AckMessage`, waits for `timeout` and returns nil, or returns the context error if `ctx` ends first. No code sends or receives acknowledgments |
 | `BroadcastEnvelope(ctx, sessionID, *transport.Envelope) error` | Publishes the envelope as JSON. `ErrPubSubInvalidMessage` for nil |
 | `ReceiveEnvelope(ctx, sessionID)` | `(*transport.Envelope, error)`. `ErrPubSubTopicNotFound`, or a `PubSubError` if the read or the decoding fails |
 | `HasSession(sessionID)`, `Sessions()`, `SessionPeers(sessionID)` | `bool`, `[]string`, `[]peer.ID` |
@@ -672,13 +672,13 @@ The package has no sentinels. `ToolError` (`Code`, `Message`) is the server-side
 
 ### `pkg/transport/tls`
 
-These values are separate from the ones in `pkg/transport`, also where the names match. When a gRPC, HTTP or QUIC endpoint cannot load its TLS files, the `TLSError` wraps one of them.
+These values are separate from the ones in `pkg/transport`, also where the names match. When a gRPC, HTTP, QUIC or libp2p endpoint cannot load its TLS files, the `TLSError` wraps one of them, except when a CA file exists but cannot be read.
 
 `ErrCertificateNotFound`, `ErrKeyNotFound`, `ErrCANotFound`, `ErrInvalidCertificate`, `ErrInvalidKey`, `ErrCertKeyMismatch`, `ErrInvalidCAPool`, `ErrEmptyCertificate`, `ErrEmptyKey`. `ErrInvalidKey` and `ErrCertKeyMismatch` are reserved.
 
 ### `pkg/transport/libp2p`
 
-These belong to the [optional components](#optional-libp2p-components). The DKG coordinator and participant do not return them, with one exception: their constructors can return a wrapped `ErrInvalidPoolConfig`, `ErrInvalidQoSConfig`, `PoolError` or `RelayError` if `HostConfig` turns on the pool, QoS or relay and it cannot be set up.
+These belong to the [optional components](#optional-libp2p-components). The DKG coordinator and participant do not return them, with these exceptions: their constructors can return a wrapped `ErrInvalidPoolConfig`, `ErrInvalidQoSConfig`, `PoolError` or `RelayError` if `HostConfig` turns on the pool, QoS or relay and it cannot be set up. `Stop` and `Disconnect` can also return a `PoolError` if the pool does not shut down.
 
 These are reserved: `ErrPeerConnectionLimitReached`, `ErrHealthCheckFailed`, `ErrNoBootstrapPeers`, `ErrInvalidRendezvous`, `ErrAdvertiseFailed`, `ErrMetricsNotStarted`, `ErrMetricsRegistrationFailed`, `ErrMetricsServerShutdown`, `ErrPubSubAckTimeout`, `ErrRelayConnectionFailed`, `ErrRelayReservationFailed`, `ErrRelayReservationExpired`, `ErrInvalidRelayAddress` and `ErrRelayHopLimitExceeded`.
 

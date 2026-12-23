@@ -14,7 +14,8 @@ The version is the tag without the leading `v`. The workflow does not compare it
 with the [VERSION](../../VERSION) file or the [changelog](../../CHANGELOG.md).
 
 The workflow runs no tests. CI runs for pull requests, the merge queue and `main`,
-not for tags. Tag only a commit on `main` whose CI run passed.
+and can be started by hand. Pushing a tag does not start it. Tag only a commit on
+`main` whose CI run passed.
 
 ## Jobs
 
@@ -71,8 +72,8 @@ published platforms and tags, see
 |------------|--------|
 | `create-release` | No other job runs |
 | One binary target | `checksums.txt` is not created. Targets still running are cancelled. Files already uploaded stay on the release |
-| The image build or scan | No image is pushed. The binaries are not affected |
-| The registry login or the image push | The job still passes. A release can therefore have no image. Check the registry after each release |
+| The `linux/amd64` image build or the scan | No image is pushed. The binaries are not affected |
+| The registry login, the `linux/arm64` image build or the image push | The job still passes. A release can therefore have no image. Check the registry after each release |
 | Collecting the `.sha256` files | If none are found, the job passes without `checksums.txt`. The file next to each binary remains |
 
 ## Cut a pre-release
@@ -88,12 +89,10 @@ Before it writes anything, it checks that:
 - the changelog has a `## [X.Y.Z-alpha]` heading;
 - the tag does not exist, locally or on the remote;
 - the version is higher than every release tag on the remote, and not lower than
-  `VERSION`;
-- the module path in `go.mod` fits the major version;
-- `go.mod` requires this project's sibling modules at versions the recipe allows.
+  `VERSION`.
 
-It then writes `VERSION`, commits it, creates an annotated tag, and pushes the commit
-and the tag together. The recipe is in
+It then writes `VERSION`, commits it if it changed, creates an annotated tag, and
+pushes the commit and the tag together. The recipe is in
 [release-alpha.mk](../../mk/release-alpha.mk) and
 [release-common.mk](../../mk/release-common.mk). There is no Make target for other
 kinds of release.

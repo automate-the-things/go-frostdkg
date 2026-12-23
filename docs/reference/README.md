@@ -16,7 +16,7 @@ This folder holds the full text of each standard the project implements. A docum
 
 RFC 9591 specifies signing. It does not define a DKG.
 
-`pkg/dkg/rfc9591_verification_test.go` checks key generation against the RFC's Appendix E vectors, which use a trusted dealer. The ciphersuites come from the [go-frost](https://github.com/jeremyhahn/go-frost) module.
+`pkg/dkg/rfc9591_verification_test.go` checks the secret sharing in `pkg/dkg` (shares, group public key and share verification) against the key generation values in the RFC's Appendix E vectors, which use a trusted dealer. It does not run a DKG or sign. The ciphersuites come from the [go-frost](https://github.com/jeremyhahn/go-frost) module.
 
 ## ChillDKG
 

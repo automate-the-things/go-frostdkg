@@ -42,7 +42,7 @@ Status moves through `created`, `waiting_participants`, `round1`, `round2`, `cer
 
 ## Start a server
 
-`NewMCPServer` creates one session. Clients can create more.
+`Start` creates one session, with the ID and configuration given to `NewMCPServer`. Clients can create more.
 
 ```go
 func startServer(ctx context.Context) (*mcp.MCPServer, error) {

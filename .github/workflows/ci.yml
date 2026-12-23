@@ -71,7 +71,7 @@ permissions:
   security-events: write
 
 env:
-  GO_VERSION: '1.27.3'        # latest stable — bumped portfolio-wide (devops.md §9)
+  GO_VERSION: '1.27.5'        # latest stable — bumped portfolio-wide (devops.md §9)
   COVERAGE_THRESHOLD: 60      # CUSTOMIZE: matches COVERAGE_THRESHOLD in the Makefile
   # No GOPROXY/GOSUMDB overrides here on purpose. The runner injects
   # GOPRIVATE=github.com/jeremyhahn/* plus the tokenised GIT_CONFIG rewrite to

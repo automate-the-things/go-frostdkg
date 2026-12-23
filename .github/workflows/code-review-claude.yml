@@ -327,6 +327,8 @@ jobs:
           # v1.3.3: the two trust lists, for a code-review.yml whose env takes them from these variables.
           VARS_TRUSTED_AUTHORS: ${{ vars.TRUSTED_AUTHORS }}
           VARS_REVIEW_LABELERS: ${{ vars.REVIEW_LABELERS }}
+          # LOCAL: under REVIEW_GATE=status the hosted job that hands over to Claude ends success, not failure.
+          REVIEW_GATE: ${{ vars.REVIEW_GATE }}
         run: |
           set -euo pipefail
           umask 077
@@ -468,7 +470,8 @@ jobs:
                             and .head_sha == $s and .head_branch == $h and .head_repository.full_name? == $r and .display_title == $t)]
                           | sort_by(.run_number) | .[-10:][] | .id' <<<"$runs"); do
               jobs=$(gha "/actions/runs/$id/jobs?filter=all&per_page=100") || die "cannot read the jobs of Code Review run $id"
-              if jq -e 'any(.jobs[]?; (.name == "Code Review (claude route)" or .name == "Code Review (codex)") and ((.labels // []) | index("codex")) == null and .conclusion == "failure"
+              # LOCAL: a job that ended success backs the marker too, only under REVIEW_GATE=status.
+              if jq -e --arg g "${REVIEW_GATE:-}" 'any(.jobs[]?; (.name == "Code Review (claude route)" or .name == "Code Review (codex)") and ((.labels // []) | index("codex")) == null and (.conclusion == "failure" or ($g == "status" and .conclusion == "success"))
                           and any(.steps[]?; .name == "Check the container, the request, the head and any standing verdict"))' <<<"$jobs" >/dev/null; then
                 hosted=yes
                 break
@@ -668,9 +671,10 @@ jobs:
             [ "$(jq length <<<"$got")" -gt 0 ] || break
             rv=$(jq -c --argjson a "$rv" '$a + .' <<<"$got"); p=$((p + 1))
           done
+          # LOCAL: an approval stands too, as in the wait job's check.
           if jq -e --arg u "$REVIEWER" --arg s "$EVENT_SHA" 'any(.[]; .user.login == $u and .commit_id == $s
-                and (((.body // "") | test("<!-- claude-review:verdict head=")) or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))' <<<"$rv" >/dev/null; then
-            echo "$REVIEWER already has a Claude review or a change request (standing or dismissed) on $EVENT_SHA."; echo "verdict=reviewed" >> "$GITHUB_OUTPUT"; exit 0
+                and (((.body // "") | test("<!-- claude-review:verdict head=")) or .state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))' <<<"$rv" >/dev/null; then
+            echo "$REVIEWER already has a verdict (standing or dismissed) or a Claude review on $EVENT_SHA."; echo "verdict=reviewed" >> "$GITHUB_OUTPUT"; exit 0
           fi
           # v1.3.7 (owner ruling 2105): a scoped round reads the fix diff, from the earlier verdict's head (the
           # wait's scope: an ancestor of this head), in place of the whole change.

@@ -15,14 +15,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Go 1.27.5 (was 1.27.3) in `go.mod`, the integration and devcontainer
   images, and the CI and release workflows.
 - The CI templates are at the handbook's current versions: `code-review.yml`
-  v5.22.0 (was v5.14.3), `automerge.yml` v13.8 (was v10), and
+  v5.22.1 (was v5.14.3), `automerge.yml` v13.8 (was v10), and
   `.github/actionlint.yaml` with the template's runner labels; added
-  `code-review-claude.yml` v1.3.7, `code-review-on-ci.yml` v1.1.3,
+  `code-review-claude.yml` v1.3.8, `code-review-on-ci.yml` v1.1.4,
   `failure-issue.yml` v1.2, `pr-closed.yml` v1 and `codeql.yml` v1.3 (CodeQL
   for `actions` and `go`, on main, in the merge queue and weekly, while
   `vars.CODEQL_ADVANCED` is `true`). The code-review template tests in
   `.github/workflows/testdata/` are the current copies, so the Lint job's
   "Code review template tests" pass again. `ci.yml` stays on ci-template v1.15.
+  Local changes: the Lint job also runs `code-review-v5221-tests.py`, the
+  Claude fallback accepts Codex's hosted job that ended `success` when
+  `REVIEW_GATE` is `status`, and an approval already on the head stops a
+  second Claude review (#122).
 
 ### Security
 

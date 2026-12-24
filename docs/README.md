@@ -12,6 +12,7 @@ The `pkg/dkg` library runs a complete DKG. No network transport does, and neithe
 | [Architecture](architecture.md) | Packages and how they fit together |
 | [Security](security.md) | Security policy and known vulnerabilities |
 | [Standards](reference/README.md) | Index of the standards the project refers to |
+| Plans: [CI templates](plans/122.md), [documentation](plans/128.md), [cleanup](plans/134.md) | Work slices for open issues, for contributors |
 
 ## Features
 

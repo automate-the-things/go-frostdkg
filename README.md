@@ -347,21 +347,6 @@ Set the CLI with flags. It also loads a config file and `FROSTDKG_` environment 
 
 See [Configuration](docs/dkg/cli.md#configuration) in the CLI reference for every key and the order of precedence.
 
-## Repository Layout
-
-```
-cmd/frostdkg/       CLI
-pkg/dkg/            DKG protocol
-pkg/transport/      Transport interfaces and messages
-  grpc/             gRPC and Unix sockets
-  http/ quic/ libp2p/ mcp/
-  memory/           In-memory test double
-  tls/              TLS configuration
-test/integration/   Integration tests
-test/testvectors/   Test vectors
-docs/               Documentation
-```
-
 ## Documentation
 
 - [Documentation index](docs/README.md)

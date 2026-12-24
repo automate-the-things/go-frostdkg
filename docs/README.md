@@ -50,3 +50,17 @@ The `pkg/dkg` library runs a complete DKG. No network transport does, and neithe
 | [test/integration/api](../test/integration/api/README.md) | API integration tests |
 | [test/integration/pkcs11](../test/integration/pkcs11/README.md) | PKCS#11 integration tests |
 | [test/testvectors](../test/testvectors/README.md) | Test vectors |
+
+## Upgrading
+
+### To 0.3.0-alpha
+
+`Participant.RunDKG` on gRPC, Unix sockets, HTTP, QUIC, libp2p and MCP returns a nil result and `transport.ErrDKGNotImplemented`. Earlier releases returned a fixed pattern with a nil error.
+
+- **Discard every key that a network transport returned in an earlier release.** Anyone who knows the participant index can compute the secret share. Never sign with it.
+- Test for the error with `errors.Is(err, transport.ErrDKGNotImplemented)`.
+- To generate keys, call `pkg/dkg` directly. See [DKG engineering](dkg/engineering.md).
+
+### To 0.1.1-alpha
+
+`Polynomial.Eval` returns `(group.Scalar, error)`. It returned only the scalar before, and panicked at zero. Handle the error at each call. Since 0.2.0-alpha the error at zero is `dkg.ErrEvalAtZero`.

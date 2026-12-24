@@ -233,6 +233,8 @@ service DKGCoordinator {
 }
 ```
 
+`dkg.pb.go` and `dkg_grpc.pb.go` in the same directory are generated from `dkg.proto`. Do not edit them by hand.
+
 The full method name is `/dkg.DKGCoordinator/ParticipantStream`. The fields of `DKGMessage` are in [Message envelope](#message-envelope).
 
 1. The participant sends type 1 with its index in `sender_idx`.
@@ -593,6 +595,41 @@ The caller chooses the values of `type` and `round`.
 
 `MetricsError` has `Op` and `Err`.
 
+## TLS helpers
+
+Package `pkg/transport/tls` builds `crypto/tls` configurations. The gRPC, HTTP and QUIC transports use it. libp2p loads TLS files with it, but its connections do not use them. For which transports need TLS, see [TLS](engineering.md#tls).
+
+| Function | Result |
+|---|---|
+| `ServerConfig(certFile, keyFile, caFile)` | Server configuration. A CA file requires a valid client certificate from every client |
+| `ClientConfig(certFile, keyFile, caFile, serverName)` | Client configuration. Certificate and key are optional. Without a CA file, the system roots apply |
+| `InsecureClientConfig()` | Client configuration that does not verify the server. Tests only |
+| `LoadCertificate(certFile, keyFile)` | A certificate and its key |
+| `LoadCAPool(caFile)` | A certificate pool |
+| `GenerateSelfSigned(hosts, validFor)` | PEM certificate and key, ECDSA P-256. Zero `validFor` means one year. Tests only |
+
+The minimum and maximum version are both TLS 1.3. Go chooses the cipher suites.
+
+**An empty `serverName` does not turn off verification.** `net/http` and gRPC fill it in from the address. With a plain `tls.Client` you must set it, or the handshake fails.
+
+For mutual TLS, use both functions with a CA file. `frosttls` stands for `github.com/jeremyhahn/go-frostdkg/pkg/transport/tls`, and `tls` for `crypto/tls`.
+
+```go
+func mutualTLS() (server, client *tls.Config, err error) {
+	server, err = frosttls.ServerConfig("server.crt", "server.key", "ca.crt")
+	if err != nil {
+		return nil, nil, err
+	}
+	client, err = frosttls.ClientConfig("client.crt", "client.key", "ca.crt", "coordinator.example.com")
+	if err != nil {
+		return nil, nil, err
+	}
+	return server, client, nil
+}
+```
+
+[example_test.go](../../pkg/transport/tls/example_test.go) has more examples. For the errors, see [`pkg/transport/tls`](#pkgtransporttls).
+
 ## Exported errors
 
 ### `pkg/transport`
@@ -674,7 +711,14 @@ The package has no sentinels. `ToolError` (`Code`, `Message`) is the server-side
 
 These values are separate from the ones in `pkg/transport`, also where the names match. When a gRPC, HTTP, QUIC or libp2p endpoint cannot load its TLS files, the `TLSError` wraps one of them, except when a CA file exists but cannot be read.
 
-`ErrCertificateNotFound`, `ErrKeyNotFound`, `ErrCANotFound`, `ErrInvalidCertificate`, `ErrInvalidKey`, `ErrCertKeyMismatch`, `ErrInvalidCAPool`, `ErrEmptyCertificate`, `ErrEmptyKey`. `ErrInvalidKey` and `ErrCertKeyMismatch` are reserved.
+| Error | When |
+|---|---|
+| `ErrCertificateNotFound`, `ErrKeyNotFound`, `ErrCANotFound` | The file does not exist. `LoadCAPool("")` also returns `ErrCANotFound` |
+| `ErrEmptyCertificate`, `ErrEmptyKey` | A required path is empty |
+| `ErrInvalidCertificate` | The pair cannot be loaded, including when the key does not match |
+| `ErrInvalidCAPool` | The CA file has no usable certificate |
+
+`ErrInvalidKey` and `ErrCertKeyMismatch` are reserved. `errors.Is` does not match these values to the ones in `pkg/transport`.
 
 ### `pkg/transport/libp2p`
 

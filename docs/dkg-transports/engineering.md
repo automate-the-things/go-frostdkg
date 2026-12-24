@@ -170,7 +170,7 @@ Constructors: `NewGRPCConfig`, `NewHTTPConfig`, `NewQUICConfig`, `NewUnixConfig`
 
 **For gRPC and HTTP, always set the certificate and the key together, and call `Config.Validate` before you start the server.**
 
-Where file-based TLS is on, the minimum and maximum version is TLS 1.3. A CA on the server requires a valid client certificate from every client. See the [TLS package](../../pkg/transport/tls/README.md).
+Where file-based TLS is on, the minimum and maximum version is TLS 1.3. A CA on the server requires a valid client certificate from every client. To build these configurations in your own code, see [TLS helpers](api.md#tls-helpers).
 
 ## Transport details
 
@@ -188,6 +188,22 @@ Where file-based TLS is on, the minimum and maximum version is TLS 1.3. A CA on 
 ### Unix socket
 
 `NewUnixServer(cfg, sessionCfg)` and `NewUnixClient(cfg)`, also in `pkg/transport/grpc`, use the same gRPC service. The server removes a stale socket file at start, sets the socket to mode `0600`, and removes it at stop. File permissions are the only access control. `NewGRPCServer` with `ProtocolUnix` does not remove stale files or set the mode.
+
+```go
+func startUnix(ctx context.Context) (*grpc.UnixServer, error) {
+	cfg := transport.NewUnixConfig("/tmp/frostdkg.sock")
+	session := transport.NewSessionConfig(2, 3, "FROST-ED25519-SHA512-v1")
+
+	server, err := grpc.NewUnixServer(cfg, session)
+	if err != nil {
+		return nil, err
+	}
+	if err := server.Start(ctx); err != nil {
+		return nil, err
+	}
+	return server, nil
+}
+```
 
 ### QUIC
 
@@ -228,12 +244,78 @@ Where file-based TLS is on, the minimum and maximum version is TLS 1.3. A CA on 
 - The coordinator gives each peer a permanent index in arrival order. It drops a message whose `SenderIdx` differs, and records `ErrSenderIdentityMismatch` internally. The sender gets no error.
 - The host starts listening in the constructor. Call `Stop` or `Disconnect` even if you never start or connect it.
 - `WaitForParticipants` accepts only the session's full participant count.
+- `TLSCertFile`, `TLSKeyFile` and `TLSCAFile` are loaded into `DKGHost.TLSConfig()`, but connections do not use them. They do not give you mutual TLS.
+- A nil `HostConfig.PrivateKey` creates a new Ed25519 identity, so the peer ID changes at each start. Set the key to keep it.
+- `DefaultHostConfig()` listens on `/ip4/0.0.0.0/tcp/0`, a random port on all IPv4 interfaces.
+- `ListenMultiaddr` turns a coordinator address into a multiaddress. An empty address becomes `/ip4/0.0.0.0/tcp/9000`. It accepts `host:port` or a host, where a missing or zero port becomes 9000, or a multiaddress, which it does not change. `ParticipantListenMultiaddr` does the same, but a missing or zero port means a random port.
 
-The coordinator and participant do not use [DHT discovery](../peer-discovery/engineering.md). For relay, pooling, QoS, GossipSub and metrics, see [Optional libp2p components](#optional-libp2p-components). See the [libp2p package](../../pkg/transport/libp2p/README.md) for host options.
+This starts a coordinator on a random port and connects one participant:
+
+```go
+func join(ctx context.Context) error {
+	session := transport.NewSessionConfig(2, 3, "FROST-ED25519-SHA512-v1")
+
+	coordinator, err := libp2p.NewP2PCoordinator("my-session", session, libp2p.DefaultHostConfig())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = coordinator.Stop(context.Background()) }()
+	if err := coordinator.Start(ctx); err != nil {
+		return err
+	}
+
+	participant, err := libp2p.NewP2PParticipant(libp2p.DefaultHostConfig())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = participant.Disconnect() }()
+
+	// Address() ends in /p2p/<peer-id>, which Connect requires.
+	return participant.Connect(ctx, coordinator.Address())
+}
+```
+
+The coordinator and participant do not use [DHT discovery](../peer-discovery/engineering.md). For relay, pooling, QoS, GossipSub and metrics, see [Optional libp2p components](#optional-libp2p-components). For host options, see the [API reference](api.md#host-options).
 
 ### MCP
 
-`NewMCPServer(sessionID, sessionCfg, transportType, address)`, `NewMCPClient(participantID, transportType)`. JSON-RPC 2.0 over stdio or plain HTTP. The tools accept a whole session, but verify nothing and return placeholders. Never use their output as keys. See the [MCP package](../../pkg/transport/mcp/README.md).
+`NewMCPServer(sessionID, sessionCfg, transportType, address)`, `NewMCPClient(participantID, transportType)`. JSON-RPC 2.0 over stdio or plain HTTP. The tools accept a whole session, but verify nothing and return placeholders. Never use their output as keys.
+
+**There is no TLS and no authentication. Do not expose the HTTP server to a network.**
+
+- The server does not implement the MCP methods `initialize`, `tools/list` or `tools/call`, so standard MCP clients cannot use it.
+- `Start` creates one session, with the ID and configuration given to `NewMCPServer`. Clients can create more.
+- `Start` does not report a failure to listen on the HTTP address. Send a request to check that the server is up.
+- A session can reach the status `completed`. Its certificate is then the hex of the text `mock_certificate`, and the public key and recovery data from `dkg_get_result` are zero bytes.
+- The session timeout is stored but not enforced.
+- Only the last participant to submit round 1 gets the collected round 1 data. No tool returns round 2 messages.
+- `SetStdio` replaces the stdio streams. The server uses stdin and stdout without it. The client requires it.
+- `MCPClient` uses the address given to `Connect` as both the session ID and the HTTP base URL. Over HTTP, its join fails unless the session is named after that URL.
+
+```go
+func startServer(ctx context.Context) (*mcp.MCPServer, error) {
+	session := transport.NewSessionConfig(2, 3, "FROST-ED25519-SHA512-v1")
+
+	server, err := mcp.NewMCPServer("my-session", session, mcp.TransportHTTP, "127.0.0.1:8080")
+	if err != nil {
+		return nil, err
+	}
+	if err := server.Start(ctx); err != nil {
+		return nil, err
+	}
+	return server, nil
+}
+```
+
+Read the session:
+
+```bash
+curl -X POST http://127.0.0.1:8080/jsonrpc \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","method":"dkg_get_session","params":{"session_id":"my-session"},"id":1}'
+```
+
+The tools, their inputs and results, and the error codes are in the [API reference](api.md#mcp-methods-and-tools).
 
 ### Memory
 

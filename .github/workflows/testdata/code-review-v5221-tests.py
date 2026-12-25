@@ -7,8 +7,8 @@ conditions are evaluated; the steps run under bash and jq against a curl stub.
 Nothing reaches the network and no model runs.
 
   A. An open or a reopen runs the codex job as `Code Review (codex)` on
-     GitHub, and neither the hosted scope nor the hosted gate; a draft is
-     as on a push; the Claude route, a fork head and Gitea are as before.
+     GitHub, and neither the hosted scope nor the hosted gate; a draft runs
+     none of them; the Claude route, a fork head and Gitea are as before.
   B. code-review-on-ci.yml re-runs a hosted gate that waited for CI Gate:
      its failed jobs, or the whole run under REVIEW_GATE=status; a codex job
      is decided by its guard; one job that is done hides no other.
@@ -148,6 +148,7 @@ def gh_eval(text, ctx):
         elif k == "||": out.append(" or ")
         elif k == "!": out.append(" not ")
         elif k in ("==", "!=", "(", ")", ","): out.append(f" {k} ")
+        elif k in ("true", "false"): out.append(k.title())  # LOCAL: a literal, not a property
         elif k.startswith("'"): out.append(repr(k[1:-1]))
         elif nxt == "(" and k in ("always", "cancelled", "contains", "startsWith"): out.append(f"F_{k}")
         else: out.append(repr(look(k)))
@@ -189,7 +190,7 @@ for act in ("opened", "reopened", "synchronize", "ready_for_review"):
     for lbs in ((), ("code-review", "task:ready")):
         got = ran(act, labels=lbs)
         check(got == {"review": REQUIRED}, f"A1 {act}, labels {list(lbs)}: the codex job alone runs, as `{REQUIRED}`", got)
-    check(ran(act, draft=True) == {"review": REQUIRED}, f"A2 {act} on a draft: the codex job, whose guard reads the live draft flag", ran(act, draft=True))
+    check(ran(act, draft=True) == {}, f"A2 {act} on a draft: neither the codex job nor the hosted scope and gate", ran(act, draft=True))  # LOCAL
     check(ran(act, route="claude") == HOSTED, f"A3 {act} on the Claude route: the hosted scope and gate", ran(act, route="claude"))
     check(ran(act, same=False) == HOSTED, f"A4 {act} on a fork head: the hosted scope and gate, never the codex job", ran(act, same=False))
 for act, lb in (("labeled", "effort:high"), ("labeled", "ci:full"), ("unlabeled", "code-review")):
@@ -201,6 +202,9 @@ start = once(r"case \"\$\{EVENT_ACTION\}:\$\{EVENT_LABEL\}\" in\n( *ready_for_re
 check('echo "skip=draft" >> "$GITHUB_OUTPUT"; exit 0;' in guard and f"\n      - name: {GATE}\n" in job(SRC, "review"),
       "A2 the guard ends a draft with skip=draft, and the job's own gate step decides the check")
 check("|opened:*" in start and "|reopened:*" in start, "A7 the guard starts a round on an open and a reopen", start)
+# LOCAL: the gate alone posts the success status.
+check("cr_status success" not in job(SRC, "norunner") and "cr_status pending" in job(SRC, "norunner"),
+      "A8 the routing job posts no success status, only pending")
 
 # ---- B: code-review-on-ci.yml re-runs a waiting hosted gate --------------
 oj = job(OC, "rerun")

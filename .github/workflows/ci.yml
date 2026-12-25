@@ -160,6 +160,9 @@ jobs:
           python3 -I .github/workflows/testdata/code-review-v51215-tests.py .github/workflows/code-review.yml
           # LOCAL: the suite code-review.yml v5.22.1 and code-review-claude.yml v1.3.8 name.
           python3 -I .github/workflows/testdata/code-review-v5221-tests.py .github/workflows/code-review.yml
+          # LOCAL: the not-code and exemption suite, and the scoped-round suite.
+          python3 -I .github/workflows/testdata/code-review-v5210-tests.py .github/workflows/code-review.yml
+          python3 -I .github/workflows/testdata/code-review-v5220-tests.py .github/workflows/code-review.yml
 
   security:
     name: Security

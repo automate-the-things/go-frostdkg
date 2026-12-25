@@ -3809,7 +3809,8 @@ jobs:
             die "the checkout has no base commit $BASE_SHA (the base branch moved off it); push a new head or re-add code-review"
           base=$(as_codex git merge-base "$BASE_SHA" HEAD) ||
             die "no merge base between $BASE_SHA and $EVENT_SHA"
-          files=$(as_codex git diff --name-only "$base" HEAD) || die "cannot diff $base..$EVENT_SHA"
+          # LOCAL: -z lists a name unquoted.
+          files=$(as_codex git diff --name-only -z "$base" HEAD | tr '\0' '\n') || die "cannot diff $base..$EVENT_SHA"
           [ -n "$files" ] ||
             die "PR $PR_NUM changes no files against $base_ref; nothing to review"
           # v5.21.0 (owner ruling 2029 (c)): the not-code files ...
@@ -3827,8 +3828,13 @@ jobs:
           if [ -s "$WORK/scope.json" ]; then
             prev=$(jq -r '.head // empty' "$WORK/scope.json")
             if [[ $prev =~ ^[0-9a-f]{40}$ ]] && as_codex git merge-base --is-ancestor "$prev" HEAD 2>/dev/null; then
-              fix=$(as_codex git diff --name-only "$prev" HEAD) || die "cannot diff $prev..$EVENT_SHA"
-              files=$(grep -xFf <(printf '%s\n' "$files") <<<"$fix" || true)
+              # LOCAL: the files the change has at this head or had at the earlier one, so a file the fix put back to base stays in scope.
+              # LOCAL: --no-renames lists both names of a rename; -z lists a name unquoted.
+              pbase=$(as_codex git merge-base "$base" "$prev") || die "no merge base between $base and $prev"
+              fix=$(as_codex git diff --no-renames --name-only -z "$prev" HEAD | tr '\0' '\n') || die "cannot diff $prev..$EVENT_SHA"
+              now=$(as_codex git diff --no-renames --name-only -z "$base" HEAD | tr '\0' '\n') || die "cannot diff $base..$EVENT_SHA"
+              was=$(as_codex git diff --no-renames --name-only -z "$pbase" "$prev" | tr '\0' '\n') || die "cannot diff $pbase..$prev"
+              files=$(grep -xFf <(printf '%s\n' "$now" "$was") <<<"$fix" | grep -vxFf <(printf '%s\n' "$notcode") || true)
               scoped=$prev
             else
               echo "::notice::review-round scope=full: the earlier verdict's head ${prev:-unknown} is no ancestor of $EVENT_SHA, so this is a full review, not a scoped one."
@@ -6832,7 +6838,7 @@ jobs:
             REQUEST_CHANGES) fail "$(jq -r '"\(.who) requested changes on \(.on)"' <<<"$decided"), and that verdict stands: push a change that addresses it" ;;
             APPROVED)
               echo "$(jq -r '.who' <<<"$decided") approved $EVENT_SHA (sensitive path: $sensitive); Claude's route: $because."
-              cr_status success "Approved (code-review v5.22.1)" "$EVENT_SHA" || fail "cannot post the commit status Code Review on $EVENT_SHA"
+              # LOCAL: no status here: the gate alone posts success, after its attempt and lineage checks.
               exit 0 ;;
           esac
           why=$(jq -r '.why // empty' <<<"$decided")

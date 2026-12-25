@@ -151,7 +151,8 @@ See [verify](cli.md#verify) for the format. Never share the `secret_share` value
 | `transport: invalid host key` | Use `FROST-ED25519-SHA512-v1` or `FROST-RISTRETTO255-SHA512-v1` |
 
 A setting in your config file or environment seems to have no effect? The
-commands read their flags only. See [Configuration](cli.md#configuration).
+commands read their flags only, with one exception: `participant.listen`, for
+`libp2p` participants. See [Configuration](cli.md#configuration).
 
 ## Next steps
 

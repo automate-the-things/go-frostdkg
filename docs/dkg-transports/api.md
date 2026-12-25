@@ -89,7 +89,7 @@ type Participant interface {
 |---|---|
 | `ErrNotConnected` | `Connect` did not succeed |
 | `ErrInvalidDKGParams` | `params` is nil. MCP, memory: also when `HostPubkeys` is empty |
-| `ErrInvalidHostKey` | A host key has the wrong size. For a public key, all transports except HTTP wrap it in a `ParticipantError`. libp2p checks only the secret key |
+| `ErrInvalidHostKey` | A host key has the wrong size. For a public key, gRPC, Unix socket, QUIC, MCP and memory wrap it in a `ParticipantError`, and HTTP returns it unwrapped. libp2p checks only the secret key |
 | `ErrInvalidRandomness` | `Random` has the wrong size |
 | `ErrInvalidParticipantIndex` | The index does not fit the host public keys |
 | `ErrInvalidThreshold` | The threshold does not fit the host public keys |
@@ -318,7 +318,7 @@ Byte values are hex strings. "Required" is what the published tool schema says. 
 | | `ciphersuite` | string | yes |
 | | `timeout_seconds` | integer | no, default 300 |
 | `dkg_join_session` | `session_id` | string | yes |
-| | `host_pubkey` | string, 32 bytes | yes |
+| | `host_pubkey` | string, hex of 32 bytes. The schema text says 33, but the server accepts only 32 | yes |
 | `dkg_get_session` | `session_id` | string | yes |
 | `dkg_submit_round1` | `session_id` | string | yes |
 | | `participant_idx` | integer | yes |

@@ -20,8 +20,13 @@
 #     with:
 #       needs: ${{ toJSON(needs) }}
 #
-# The workflow has ONE issue, found among the open issues by its stable
-# title `[failure-issue] <workflow> failed on <ref>`:
+# The workflow has ONE issue, with the stable title
+# `[failure-issue] <workflow> failed on <ref>`.
+# LOCAL: it is found among the open issues by three things together: that
+# title, its author `github-actions[bot]` (the job writes with github.token)
+# and the hidden marker on the first line of its body, which names the
+# workflow and the ref. An issue with the title alone is left untouched, and
+# the job opens its own.
 #
 #   - A run with a failed job opens it, labelled `main-fix` and `task:ready`,
 #     on the milestone "Dev complete" (when the repository has no open
@@ -56,7 +61,8 @@
 # and GitHub refused the calling workflow at startup (go-quicbaas #3048).
 # v1.2: two optional inputs for a caller whose failure is not a red
 # workflow. `title` replaces the stable title `[failure-issue] <workflow>
-# failed on <ref>` (the issue is still found, updated and closed by it);
+# failed on <ref>` (the issue is still found by it, with the author and the
+# marker, and then updated and closed);
 # `labels` replaces `main-fix task:ready` (space-separated). ci-budget.yml
 # v1.1 passes `ci: budget exceeded`, and in report mode the label `ci`: a
 # budget breach in report mode is not a red main and must not hold feature
@@ -127,7 +133,12 @@ jobs:
             failed=$(grep -vxF -- "$GATE_JOB" <<<"$failed")
           fi
           open_issues=$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" | jq -cs 'add // []')
-          issue=$(jq -r --arg t "$title" '[.[] | select(.pull_request == null and .title == $t) | .number][0] // empty' <<<"$open_issues")
+          # LOCAL: the job's own issue: the title, the author and the marker, the first line of every body
+          # written below. The workflow and the ref are base64 in it, so no name can end the comment.
+          marker=$(jq -nr --arg w "$WORKFLOW" --arg r "$REF_NAME" '"<!-- failure-issue: \([$w, $r] | tojson | @base64) -->"')
+          issue=$(jq -r --arg t "$title" --arg m "$marker" --arg a 'github-actions[bot]' \
+            '[.[] | select(.pull_request == null and .title == $t and .user.login == $a
+                and ((.body // "") | split("\n")[0] // "" | rtrimstr("\r")) == $m) | .number][0] // empty' <<<"$open_issues")
 
           if [ -z "$failed" ]; then
             if [ -n "$unfinished" ]; then
@@ -167,8 +178,8 @@ jobs:
             exit 0
           fi
 
-          body=$(printf 'The %s run of %s on %s at %s failed. Failed jobs:\n\n%s\nRun: %s\n\nThis is the ONE failure issue of %s on %s: each failing run updates it and the next green run closes it.\n' \
-            "$EVENT" "$WORKFLOW" "$REF_NAME" "$SHA" "$lines" "$RUN_URL" "$WORKFLOW" "$REF_NAME")
+          body=$(printf '%s\nThe %s run of %s on %s at %s failed. Failed jobs:\n\n%s\nRun: %s\n\nThis is the ONE failure issue of %s on %s: each failing run updates it and the next green run closes it.\n' \
+            "$marker" "$EVENT" "$WORKFLOW" "$REF_NAME" "$SHA" "$lines" "$RUN_URL" "$WORKFLOW" "$REF_NAME")
           for l in $ISSUE_LABELS; do
             gh api "repos/$REPO/labels/$l" >/dev/null 2>&1 \
               || gh api "repos/$REPO/labels" -f name="$l" -f color=b60205 >/dev/null 2>&1 || true

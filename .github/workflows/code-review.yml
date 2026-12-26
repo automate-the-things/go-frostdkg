@@ -756,8 +756,9 @@ env:
         cr_status success "Approved, or no review is required (code-review v5.22.1)" "$1" ||
           { echo "::error::Code Review: cannot post the commit status Code Review on $1" >&2; exit 6; }
       else
+        # LOCAL: a pending status that is not posted fails the job; cr_status posts, and can fail, only under REVIEW_GATE=status.
         cr_status pending "Not approved yet: the Code Review (codex) check says why" "$1" ||
-          echo "::warning::Code Review: cannot post the commit status Code Review on $1" >&2
+          { echo "::error::Code Review: cannot post the commit status Code Review on $1" >&2; exit 6; }
         if [ "${REVIEW_GATE:-}" = status ]; then
           echo "::notice::review-round outcome=gate-pending (exit $rc): the commit status Code Review stays pending on $1"
           exit 0

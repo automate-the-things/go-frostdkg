@@ -23,6 +23,10 @@ Nothing reaches the network and no model runs.
   G. LOCAL: code-review-claude.yml: under REVIEW_GATE=status a hosted job that
      ended `success` backs the bot's marker, and with it unset only `failure`
      does; an APPROVED verdict stops the re-check before the review.
+  H. LOCAL: failure-issue.yml updates and closes only its own issue: the
+     title, the author and the marker of the workflow and the ref.
+  I. LOCAL: the gate's job fails when its commit status is not posted, a
+     pending one too.
   W. Wiring: the versions, the changelog, the README rows, Docs Gate, and
      cr_split takes this suite as a template suite.
 
@@ -42,6 +46,7 @@ WORKFLOW = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else HERE.pa
 SRC = WORKFLOW.read_text()
 OC = (WORKFLOW.parent / "code-review-on-ci.yml").read_text()
 CL = (WORKFLOW.parent / "code-review-claude.yml").read_text()
+FI = (WORKFLOW.parent / "failure-issue.yml").read_text()  # LOCAL: part H
 FAILS = []
 GH, GITEA = "https://github.com", "https://gitea.example.test"
 REQUIRED = "Code Review (codex)"
@@ -408,6 +413,123 @@ for what, rv, stops in (("APPROVED", {}, True), ("CHANGES_REQUESTED", {"state": 
         done = pathlib.Path(d, "out").read_text() if pathlib.Path(d, "out").exists() else ""
     check(rc == 0 and ("REVIEWS" not in out) == stops and (done == "verdict=reviewed\n") == stops,
           f"G3 a verdict {what}: the re-check {'stops the review' if stops else 'lets the review run'}", f"({rc} {out[-300:]!r})")
+
+# ---- H ---- LOCAL: failure-issue.yml writes to its own issue only ---------
+FSTEP = step_run(job(FI, "issue"), "Open, update or close the workflow's one failure issue")
+BOT = "github-actions[bot]"
+WF_NAME, REF = "CodeQL", "main"
+RED, GREEN = {"analyze": {"result": "failure", "outputs": {}}}, {"analyze": {"result": "success", "outputs": {}}}
+
+
+def failure_issue(needs, issues, workflow=WF_NAME, ref=REF, title=""):
+    """The whole step against a stub gh: (exit code, [write calls {m, path, fields, body}], output)."""
+    with tempfile.TemporaryDirectory() as d:
+        b = pathlib.Path(d, "bin")
+        b.mkdir()
+        pathlib.Path(d, "issues.json").write_text(json.dumps(issues))
+        pathlib.Path(d, "calls.jsonl").write_text("")
+        (b / "gh").write_text("#!/usr/bin/env python3\n" + r"""
+import json, os, sys
+a, d = sys.argv[1:], os.environ["STUB_DIR"]
+assert a[0] == "api", a
+m, path, fields, body, i = None, "", [], None, 1
+while i < len(a):
+    if a[i] == "-X": m = a[i + 1]; i += 1
+    elif a[i] == "-f": fields.append(a[i + 1]); i += 1
+    elif a[i] == "--jq": i += 1
+    elif a[i] == "--input": body = json.load(sys.stdin); i += 1
+    elif a[i] != "--paginate": path = a[i].removeprefix("repos/o/r")
+    i += 1
+m = m or ("POST" if fields or body is not None else "GET")
+if m != "GET":
+    with open(f"{d}/calls.jsonl", "a") as f:
+        f.write(json.dumps({"m": m, "path": path, "fields": fields, "body": body}) + "\n")
+    if path == "/issues": print(50)
+elif path.startswith("/issues?"): print(open(f"{d}/issues.json").read())
+elif path.startswith("/milestones?"): print("[]")
+elif path.endswith("/labels"): print("main-fix\ntask:ready")
+""")
+        (b / "gh").chmod(0o755)
+        rc, out = bash(FSTEP, {"GH_TOKEN": "t", "REPO": "o/r", "WORKFLOW": workflow, "EVENT": "schedule", "REF_NAME": ref, "SHA": H,
+                               "NEEDS_JSON": json.dumps(needs), "GATE_JOB": "", "MILESTONE_TITLE": "Dev complete", "ISSUE_TITLE": title,
+                               "ISSUE_LABELS": "main-fix task:ready", "RUN_URL": "https://x/run", "STUB_DIR": d}, str(b))
+        return rc, calls(d), out
+
+
+def issue_(number, body, login=BOT, workflow=WF_NAME, ref=REF, **kw):
+    return {"number": number, "title": f"[failure-issue] {workflow} failed on {ref}", "user": {"login": login}, "body": body, **kw}
+
+
+def opened(workflow=WF_NAME, ref=REF):
+    """The body of the issue a failed run opens when there is none."""
+    rc, w, out = failure_issue(RED, [], workflow, ref)
+    got = [c["body"]["body"] for c in w if (c["m"], c["path"]) == ("POST", "/issues")]
+    check(rc == 0 and len(w) == len(got) == 1, f"H0 a failed run of {workflow!r} on {ref!r} with no open issue opens one", f"({rc} {w} {out[-300:]!r})")
+    return got[0] if got else ""
+
+
+OWN = opened()
+MARK = OWN.split("\n")[0]
+check(re.fullmatch(r"<!-- failure-issue: [A-Za-z0-9+/=]+ -->", MARK) is not None and "The schedule run of CodeQL" in OWN,
+      "H0 the body starts with the hidden marker line", repr(OWN[:200]))
+MARKS = [MARK]
+for wf, ref in (("Fuzz", REF), (WF_NAME, "release"), ("CodeQL --> x", REF), (WF_NAME, "a-->b"), ("CodeQL main", ""), ("", "CodeQL main")):
+    MARKS.append(opened(wf, ref).split("\n")[0])
+check(len(set(MARKS)) == len(MARKS) and all(re.fullmatch(r"<!-- failure-issue: [A-Za-z0-9+/=]+ -->", m) for m in MARKS),
+      "H0 each workflow and ref has its own marker, and no name ends the comment early", MARKS)
+
+for what, other in (("by another author", issue_(7, "text", "someone")),
+                    ("by another author, with the marker", issue_(7, OWN, "someone")),
+                    ("by a deleted account, with the marker", {**issue_(7, OWN), "user": None}),
+                    ("by the bot with no marker", issue_(7, OWN.split("\n", 1)[-1])),
+                    ("by the bot with no body", issue_(7, None)),
+                    ("by the bot with another workflow's marker", issue_(7, OWN.replace(MARK, MARKS[1]))),
+                    ("by the bot with another ref's marker", issue_(7, OWN.replace(MARK, MARKS[2]))),
+                    ("by the bot with the marker below the first line", issue_(7, "text\n" + OWN)),
+                    ("that is a pull request", issue_(7, OWN, pull_request={"url": "x"}))):
+    rc, w, out = failure_issue(RED, [other])
+    check(rc == 0 and [(c["m"], c["path"]) for c in w] == [("POST", "/issues")] and w[0]["body"]["body"].startswith(MARK + "\n"),
+          f"H1 a failed run and an issue with the title {what}: it is not touched, a new one is opened", f"({rc} {w} {out[-300:]!r})")
+    rc, w, out = failure_issue(GREEN, [other])
+    check(rc == 0 and w == [], f"H2 a green run and an issue with the title {what}: nothing is written", f"({rc} {w} {out[-300:]!r})")
+
+OTHER = issue_(7, "text", "someone")
+for what, wf, ref, own in (("its own issue", WF_NAME, REF, OWN), ("its own issue, the lines ended by CR LF", WF_NAME, REF, OWN.replace("\n", "\r\n")),
+                           ("its own issue, a workflow name with -->", "CodeQL --> x", REF, opened("CodeQL --> x", REF))):
+    listed = [{**OTHER, "title": issue_(0, "", workflow=wf, ref=ref)["title"]}, issue_(9, own, workflow=wf, ref=ref)]
+    rc, w, out = failure_issue(RED, listed, wf, ref)
+    new = next((c["body"]["body"] for c in w if c["m"] == "PATCH"), "")
+    check(rc == 0 and [(c["m"], c["path"]) for c in w] == [("PATCH", "/issues/9"), ("POST", "/issues/9/comments")]
+          and new.split("\n")[0] == own.split("\n")[0].rstrip("\r"),
+          f"H3 a failed run updates {what}, and the new body keeps the marker", f"({rc} {w} {out[-300:]!r})")
+    rc, w, out = failure_issue(GREEN, [listed[0], {**listed[1], "body": new}], wf, ref)
+    check(rc == 0 and [(c["m"], c["path"]) for c in w] == [("POST", "/issues/9/comments"), ("PATCH", "/issues/9")] and "state=closed" in w[1]["fields"],
+          f"H4 a green run closes {what} after that update", f"({rc} {w} {out[-300:]!r})")
+rc, w, out = failure_issue(RED, [{**issue_(9, OWN), "title": "ci: budget exceeded"}], title="ci: budget exceeded")
+check(rc == 0 and [c["path"] for c in w if c["m"] == "PATCH"] == ["/issues/9"], "H5 an issue with the caller's own title is found the same way", f"({rc} {w})")
+
+# ---- I ---- LOCAL: the gate's exit code when its status is not posted -----
+CRS = textwrap.dedent(once(r"\n  CR_STATUS_SH: \|\n((?:    [^\n]*\n|\n)+)", SRC, "CR_STATUS_SH"))
+TRAPS = re.findall(r"\n *(trap 'cr_gate_trap [^\n]* EXIT)\n", SRC)
+check(len(TRAPS) == 3 and len(set(TRAPS)) == 1, "I0 the three gate steps set the same trap", TRAPS)
+for what, gate, decision, code, want, posted in (
+        ("status mode, refused, the POST answers 500", "status", 3, 500, 6, 1),
+        ("status mode, refused, the POST answers 403", "status", 3, 403, 6, 1),
+        ("status mode, refused, the POST answers 201", "status", 3, 201, 0, 1),
+        ("status mode, passed, the POST answers 500", "status", 0, 500, 6, 1),
+        ("status mode, passed, the POST answers 201", "status", 0, 201, 0, 1),
+        ("mode off, refused", "", 3, 500, 3, 0),
+        ("mode off, refused with another code", "", 5, 500, 5, 0),
+        ("mode off, passed", "", 0, 500, 0, 0)):
+    with tempfile.TemporaryDirectory() as d:
+        stub = curl_stub(d, [["POST", r"/statuses/" + H + "$", code, {}]])
+        rc, out = bash("set -euo pipefail\n" + CRS + TRAPS[0] + f"\nexit {decision}\n",
+                       {"FORGE": "github", "REVIEW_GATE": gate, "GH_API_TOKEN": "t", "EVENT_SHA": H,
+                        "REPO_API": "https://api.github.com/repos/o/r", "STUB_DIR": d}, stub)
+        sent = posts(d)
+    said = ("::error::Code Review: cannot post the commit status" in out, "outcome=gate-pending" in out)
+    check(rc == want and sent == [f"/statuses/{H}"] * posted and said == (want == 6, gate == "status" and decision != 0 and want == 0),
+          f"I1 {what}: exit {want}, {'one POST' if posted else 'no POST'}", f"({rc} {sent} {out[-300:]!r})")
 
 # ---- W -------------------------------------------------------------------
 ver = lambda name, src: tuple(int(x) for x in once(r"^# " + name + r"-template: v(\d+)\.(\d+)\.(\d+) ", src, f"{name}'s version"))

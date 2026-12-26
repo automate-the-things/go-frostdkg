@@ -168,6 +168,9 @@ def main():
     codex = step(rev, "Review the head with codex as uid 1000")
     r_scope = dedent(once(r"\n(          scoped=''\n          if \[ -s \"\$WORK/scope\.json\" \]; then\n.*?\} > \"\$WORK/prompt\.md\"\n)", codex,
                           "the review step's scope decision and prompt"))
+    # LOCAL: the review step's file list of a full round, and the helper that builds every list.
+    r_files = dedent(once(r"\n(          base=\$\(as_codex git merge-base .*?; nothing to review\"\n)", codex, "the review step's file list"))
+    r_names = "".join(re.findall(r"(?:^|\n)(diff_names\(\) \{[^\n]*\n.*?\n\}\n)", r_files, re.S))
     r_apply = dedent(once(r"\n(          if \[ -n \"\$scoped\" \]; then\n            jq --slurpfile sc .*?\n          fi\n)", codex, "the scope filter"))
     post = step(rev, "Post the verdict")
     p_body = dedent(once(r"\n(            findings_ok \"\$WORK/findings\.json\" \|\|\n.*?mv \"\$WORK/body\.scoped\" \"\$WORK/body\.md\"\n            fi\n)", post,
@@ -261,6 +264,7 @@ REVIEW_LARGE_FILES={nfiles_large}; EFFORT=medium; REVIEW_PROMPT=$4; pr='{{"title
 files=$5; notcode=$6
 die() {{ echo "DIE: $*"; exit 7; }}
 as_codex() {{ "$@"; }}
+{r_names}
 {r_scope}
 printf '%s' "$files" > "$WORK/files.out"; printf '%s' "$scoped" > "$WORK/scoped.var"; printf '%s' "$mark" > "$WORK/mark"
 """
@@ -411,6 +415,43 @@ echo "EVENT=$event"
         cmd = once(r"causes it: (git diff [^\n]*)\n", r["prompt"], "the fix diff command")
         rc, o = bash(cmd.replace("git diff ", "git diff --no-renames --name-only -z ", 1), cwd=r2)
         check(rc == 0 and sorted(x for x in o.split("\0") if x) == sorted(got), f"B13 the command the prompt gives shows exactly those files ({rc} {o!r})")
+        # LOCAL: B14 to B17: a name with a newline stops the step; any other name is listed.
+        r3 = root / "src3"
+        r3.mkdir()
+        git(r3, "init", "-q", "-b", "main"), git(r3, "commit", "-q", "--allow-empty", "-m", "base")
+        base3 = git(r3, "rev-parse", "HEAD")
+        (r3 / "a.go").write_text("package a // one\n"), (r3 / "a \t\"caf\u00e9\".go").write_text("package a\n")
+        git(r3, "add", "-A"), git(r3, "commit", "-qm", "names")
+        plain3 = git(r3, "rev-parse", "HEAD")
+        (r3 / "two\nlines.go").write_text("package a\n")
+        git(r3, "add", "-A"), git(r3, "commit", "-qm", "round one")
+        prev3 = git(r3, "rev-parse", "HEAD")
+        (r3 / "a.go").write_text("package a // two\n")
+        git(r3, "add", "-A"), git(r3, "commit", "-qm", "fix")
+        head3 = git(r3, "rev-parse", "HEAD")
+
+        def full_files(head, no_diff=""):
+            subprocess.run(["rm", "-rf", str(work)], check=True)
+            work.mkdir()
+            git(r3, "checkout", "-q", "--detach", head)
+            return bash(f"""set -euo pipefail
+shopt -s inherit_errexit
+WORK=$1; EVENT_SHA=$2; BASE_SHA=$3; base_ref=main; PR_NUM=7
+die() {{ echo "DIE: $*"; exit 7; }}
+as_codex() {{ if [ "$2" = diff ] && [ -n "${{NO_DIFF:-}}" ]; then return 128; fi; "$@"; }}
+{r_files}
+printf 'FILES:%s' "$files"
+""", [work, head, base3], {"NO_DIFF": no_diff}, cwd=r3)
+
+        newline = "DIE: a changed file's name holds a newline, which this workflow cannot represent: rename the file"
+        rc, o = full_files(head3)
+        check(rc != 0 and newline in o and "FILES:" not in o, f"B14 a full round with a file whose name holds a newline: the step stops and says so ({rc} {o!r})")
+        x = review_step(prev3, cwd=r3, base=base3, head=head3, files="a.go", notcode="")
+        check(x["rc"] != 0 and newline in x["log"] and x["files"] is None, f"B15 ... and so does a scoped round ({x['rc']} {x['files']!r} {x['log'][-300:]})")
+        rc, o = full_files(plain3)
+        check(rc == 0 and o == "FILES:a \t\"caf\u00e9\".go\na.go", f"B16 a space, a tab, a quote and a non-ASCII letter in a name are listed raw ({rc} {o!r})")
+        rc, o = full_files(plain3, no_diff="1")
+        check(rc != 0 and f"DIE: cannot diff {base3}..{plain3}" in o and "FILES:" not in o, f"B17 a git diff that fails stops the step ({rc} {o!r})")
         r = decide(doc(fixed, [finding("P1", "the revert removes the check a.go needs", "b.go", 1)]), fix=r["files"])
         check(r["event"] == "REQUEST_CHANGES" and "Follow-up" not in r["body"], f"C17 a P1 in the file put back to base: REQUEST_CHANGES ({r['event']})")
 

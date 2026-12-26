@@ -3809,8 +3809,18 @@ jobs:
             die "the checkout has no base commit $BASE_SHA (the base branch moved off it); push a new head or re-add code-review"
           base=$(as_codex git merge-base "$BASE_SHA" HEAD) ||
             die "no merge base between $BASE_SHA and $EVENT_SHA"
-          # LOCAL: -z lists a name unquoted.
-          files=$(as_codex git diff --name-only -z "$base" HEAD | tr '\0' '\n') || die "cannot diff $base..$EVENT_SHA"
+          # LOCAL: diff_names sets a variable to the names git diff lists, one a line; -z lists a name unquoted.
+          # LOCAL: a name that holds a newline would read as two names, so the step stops.
+          diff_names() { # variable, git diff arguments -> 1 when the diff cannot be read
+            local count list
+            as_codex git diff --name-only -z "${@:2}" > "$WORK/names.z" || return 1
+            count=$(wc -l < "$WORK/names.z") || return 1
+            [ "$count" -eq 0 ] ||
+              die "a changed file's name holds a newline, which this workflow cannot represent: rename the file"
+            list=$(tr '\0' '\n' < "$WORK/names.z") || return 1
+            printf -v "$1" '%s' "$list"
+          }
+          diff_names files "$base" HEAD || die "cannot diff $base..$EVENT_SHA"
           [ -n "$files" ] ||
             die "PR $PR_NUM changes no files against $base_ref; nothing to review"
           # v5.21.0 (owner ruling 2029 (c)): the not-code files ...
@@ -3829,11 +3839,11 @@ jobs:
             prev=$(jq -r '.head // empty' "$WORK/scope.json")
             if [[ $prev =~ ^[0-9a-f]{40}$ ]] && as_codex git merge-base --is-ancestor "$prev" HEAD 2>/dev/null; then
               # LOCAL: the files the change has at this head or had at the earlier one, so a file the fix put back to base stays in scope.
-              # LOCAL: --no-renames lists both names of a rename; -z lists a name unquoted.
+              # LOCAL: --no-renames lists both names of a rename.
               pbase=$(as_codex git merge-base "$base" "$prev") || die "no merge base between $base and $prev"
-              fix=$(as_codex git diff --no-renames --name-only -z "$prev" HEAD | tr '\0' '\n') || die "cannot diff $prev..$EVENT_SHA"
-              now=$(as_codex git diff --no-renames --name-only -z "$base" HEAD | tr '\0' '\n') || die "cannot diff $base..$EVENT_SHA"
-              was=$(as_codex git diff --no-renames --name-only -z "$pbase" "$prev" | tr '\0' '\n') || die "cannot diff $pbase..$prev"
+              diff_names fix --no-renames "$prev" HEAD || die "cannot diff $prev..$EVENT_SHA"
+              diff_names now --no-renames "$base" HEAD || die "cannot diff $base..$EVENT_SHA"
+              diff_names was --no-renames "$pbase" "$prev" || die "cannot diff $pbase..$prev"
               files=$(grep -xFf <(printf '%s\n' "$now" "$was") <<<"$fix" | grep -vxFf <(printf '%s\n' "$notcode") || true)
               scoped=$prev
             else
@@ -5865,7 +5875,8 @@ jobs:
       || (github.event.action == 'unlabeled' && github.event.label.name == 'needs-owner')))
       && 'Code Review (codex)' || 'Code Review (not requested)' }}
     # v5.20.0 (B2): on the Claude route too, so the required check is this gate's rules exactly.
-    needs: [scope, review, runner]
+    # LOCAL: norunner too, so its pending status is written before the gate's; always() below runs the gate when it is skipped or failed.
+    needs: [scope, review, runner, norunner]
     # v5.14.7 ran it on an `unlabeled` event only when `needs-owner` came ...
     # (older notes: the version entries in CHANGELOG-code-review.md)
     if: >-

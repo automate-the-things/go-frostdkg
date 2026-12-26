@@ -205,6 +205,10 @@ check("|opened:*" in start and "|reopened:*" in start, "A7 the guard starts a ro
 # LOCAL: the gate alone posts the success status.
 check("cr_status success" not in job(SRC, "norunner") and "cr_status pending" in job(SRC, "norunner"),
       "A8 the routing job posts no success status, only pending")
+# LOCAL: the routing job's status is written before the gate's.
+gate_needs = re.findall(r"[a-z-]+", once(r"\n    needs: \[([^\]\n]*)\]\n", "\n" + job(SRC, "gate"), "the gate's needs"))
+check("norunner" in gate_needs and EX["gate", "if"].startswith("always() "),
+      "A9 the gate waits for the routing job, and runs when that job is skipped or failed", f"({gate_needs} {EX['gate', 'if'][:40]!r})")
 
 # ---- B: code-review-on-ci.yml re-runs a waiting hosted gate --------------
 oj = job(OC, "rerun")
@@ -262,6 +266,21 @@ rc, got, out = on_ci([jb(81, "failure", (GATE, "failure"))], {81: [GATE_ANN]}, a
 check(rc == 1 and got == [] and "attempt 5" in out, "B2 the attempt cap holds for the hosted gate", f"({rc} {got})")
 rc, got, out = on_ci([jb(81, "failure", (GATE, "failure"))], {81: [GATE_ANN]}, run_status="in_progress")
 check(rc == 1 and got == [] and "still finishing" in out, "B3 a run that is still finishing is waited for, not re-run", f"({rc} {got})")
+# LOCAL: the routing job's notice under REVIEW_GATE=status, as its fail() prints it for a CI Gate that is not green.
+nrun = step_run(job(SRC, "norunner"), GUARD)
+ROUTE_CI = once(r"\n *\[ \"\$ci\" = success \] \|\|\n *fail \"([^\n\"]*)\"\n", nrun, "the routing job's CI Gate message")
+ROUTE_ANN = once(r"echo \"::notice::(review-round outcome=claude-route: \$\*)\"", nrun, "the routing job's notice").replace(
+    "$*", ROUTE_CI.replace("$EVENT_SHA", H).replace("$ci", "pending"))
+WAITED = once(r"\[ \"\$gc\" = success \] && grep -qE '([^'\n]*)' \"\$2\"", ORUN, "on-ci's pattern for a green step that waited")
+check(ROUTE_CI.startswith("[ci-gate] ") and subprocess.run(["grep", "-qE", WAITED], input=ROUTE_ANN + "\n", text=True, check=False).returncode == 0,
+      "B4 on-ci's pattern matches the routing job's wait notice", f"({WAITED!r} {ROUTE_ANN!r})")
+with tempfile.TemporaryDirectory() as d:
+    pathlib.Path(d, "job.json").write_text(json.dumps(jb(82, "success", (GUARD, "success"))))
+    pathlib.Path(d, "ann.txt").write_text(ROUTE_ANN + "\n")
+    pathlib.Path(d, "run.json").write_text(json.dumps({"status": "completed", "run_attempt": 1}))
+    rc, out = bash("set -euo pipefail\n" + fn(ORUN, "decide") + 'cd "$D"; decide job.json ann.txt run.json\n',
+                   {**genv, "RERUN_MAX_ATTEMPT": "5", "D": d}, d)
+check(rc == 0 and out.strip() == "rerun-all", "B5 decide re-runs the whole run of a routing job that waited for CI Gate", f"({rc} {out!r})")
 
 # ---- C: the guard's CI Gate read carries the token -----------------------
 cib = once(r"\n(if \[ \"\$FORGE\" = github \]; then\n(?:  \( umask[^\n]*\n)?  gha \"/commits/\$EVENT_SHA/check-runs\?check_name=CI%20Gate.*?\nfi\n)", guard, "the guard's CI block")

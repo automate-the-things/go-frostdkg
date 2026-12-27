@@ -127,7 +127,7 @@ func runParticipant(ctx context.Context, params *transport.DKGParams) error {
 }
 ```
 
-`grpc` here is `github.com/jeremyhahn/go-frostdkg/pkg/transport/grpc`.
+The Go examples on this page leave out their imports. `transport` is `github.com/jeremyhahn/go-frostdkg/pkg/transport`, and `grpc`, `libp2p` and `mcp` are the packages of that name below it.
 
 ## Configuration
 
@@ -366,7 +366,7 @@ A relay lets a peer behind NAT accept connections. You need a relay that both pe
 - **What `EnableRelay` in `HostConfig` does.** Little: go-libp2p enables its relay client by default. Only `RelayConfig` adds static relays, reservations and hole punching.
 - **Static relays.** The manager reserves a slot with each one in the background, up to `MaxReservations`, and tries again every 30 seconds. Failures are not reported. Check `GetActiveReservations()`.
 - **Set the refresh interval.** The manager renews a reservation only when less than a fifth of `ReservationTTL` is left. With the defaults, the check after 45 minutes finds about 15 minutes left and renews nothing, and the reservation expires before the next check. Use an interval below a fifth of the TTL, such as 10 minutes for 1 hour. Do not set a TTL above the one the relay grants.
-- **Address.** `GetRelayAddresses()` returns addresses of the relay. Others reach your host at `<relay-address>/p2p-circuit/p2p/<your-peer-id>`. `Address()` of the coordinator does not include it.
+- **Address.** `GetRelayAddresses()` returns the addresses that the relay sent with the reservation. By default, a go-libp2p relay sends only its public addresses, so the list is empty for a relay on a loopback or private address. Others reach your host at `<relay-address>/p2p-circuit/p2p/<your-peer-id>`. `Address()` of the coordinator does not include it.
 - **Limited connections.** A relay with a time or data limit, which includes this package's relay service, gives a limited connection. `P2PParticipant.Connect` opens its stream without allowing such a connection. It succeeds only if hole punching creates a direct one in time.
 - **Run a relay.** Set both `EnableRelay` and `EnableRelayService` on a host that others can reach.
 - **`NewRelayEnabledHost`** returns the manager separately. Call `Stop` on it before you close the host. It ignores the pool, QoS and TLS file fields of `HostConfig`.

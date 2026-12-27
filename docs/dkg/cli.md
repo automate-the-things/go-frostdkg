@@ -1,6 +1,6 @@
 # frostdkg CLI reference
 
-> **Status: NORMATIVE** · Scope: the `frostdkg` command in `cmd/frostdkg` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the `frostdkg` command in `cmd/frostdkg` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 **The CLI cannot complete a distributed key generation (DKG).** A participant
@@ -90,7 +90,7 @@ TLS is required for network transports (use --tls-cert/--tls-key, or --insecure 
 | Protocol | `coordinator --listen` | `participant --coordinator` | Notes |
 |----------|------------------------|-----------------------------|-------|
 | `grpc` | `host:port` | `host:port` | |
-| `http` | `host:port` | `host:port`, without `https://` | The CLI adds the scheme. It uses HTTPS when any TLS file is given |
+| `http` | `host:port` | `host:port`, without `https://` | The CLI adds the scheme. A participant uses HTTPS when any TLS file is given, a coordinator when it has both `--tls-cert` and `--tls-key` |
 | `quic` | `host:port` (UDP) | `host:port` | Always needs TLS files. `--insecure` alone fails on both sides |
 | `unix` | Socket path | Same socket path | Always set both flags. The defaults are TCP addresses |
 | `libp2p` | `host:port` or multiaddr | Multiaddr ending in `/p2p/<peer-id>` | Copy the `Listening on:` value. Connections are always encrypted by libp2p. TLS files do not affect the connection, but a participant fails if it cannot load them |
@@ -99,7 +99,7 @@ Any other value, including `mcp` and `memory`, is rejected:
 `unsupported protocol: <name> (supported: grpc, http, quic, unix, libp2p)`.
 
 Start the coordinator in one terminal and a participant in another. On every
-protocol the participant ends with the "not implemented" error.
+protocol a participant that joins ends with the "not implemented" error.
 
 `quic`, with the certificate that `frostdkg certgen` writes. For `grpc`, change
 only `--protocol`:
@@ -204,7 +204,10 @@ Joins a session. It always ends in an error, because no protocol runs the DKG.
 
 On `grpc`, `unix` and `quic`, the coordinator rejects an `--id` that is already
 connected or not below its `--participants`. On `http` and `libp2p` it ignores
-`--id` and numbers participants in the order they join.
+`--id` and numbers participants in the order they join. These two never free a
+place: after as many joins as `--participants`, every further participant fails
+until you restart the coordinator. The error is `HTTP 409: session full` on
+`http` and a timeout on `libp2p`.
 
 A key passed with `--hostkey` is visible in the process list and shell history.
 

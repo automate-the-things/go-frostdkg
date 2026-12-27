@@ -27,6 +27,8 @@ Nothing reaches the network and no model runs.
      title, the author and the marker of the workflow and the ref.
   I. LOCAL: the gate's job fails when its commit status is not posted, a
      pending one too.
+  J. LOCAL: the title and description a reviewer reads are the first 32768
+     bytes; a long description does not fail the step, a failed jq does.
   W. Wiring: the versions, the changelog, the README rows, Docs Gate, and
      cr_split takes this suite as a template suite.
 
@@ -530,6 +532,45 @@ for what, gate, decision, code, want, posted in (
     said = ("::error::Code Review: cannot post the commit status" in out, "outcome=gate-pending" in out)
     check(rc == want and sent == [f"/statuses/{H}"] * posted and said == (want == 6, gate == "status" and decision != 0 and want == 0),
           f"I1 {what}: exit {want}, {'one POST' if posted else 'no POST'}", f"({rc} {sent} {out[-300:]!r})")
+
+# ---- J ---- LOCAL: a long title and description is cut, not refused --------
+CUT = 32768
+CUT_CL = once(r"\n(jq -r '\"Title: [^\n]*\n(?:[^\n]*\n)*?rm -f [^\n]*\n)", FETCH, "the lines that write pr.md")
+PREP = step_run(SRC, "Prepare the reviewer's config, the change and the prompt")
+CUT_OC = once(r"\n(mark=\$\(od [^\n]*\n.*?\n\} > \"\$OC_DATA/prompt\.md\"\n.*)", PREP, "the lines that write the opencode prompt")
+
+
+def described(script, body, jq_fails=False):
+    """script with the pull request's body -> exit status, output, {file: bytes} of the work directory."""
+    with tempfile.TemporaryDirectory() as d:
+        w = pathlib.Path(d, "w")
+        (w / "data").mkdir(parents=True)
+        pathlib.Path(d, "pr.json").write_text(json.dumps({"title": "T", "body": body}))
+        pathlib.Path(d, "rules").write_text("THE RULES\n")
+        if jq_fails:
+            pathlib.Path(d, "jq").write_text("#!/bin/sh\ncat >/dev/null\necho 'Title: T'\nexit 5\n")
+            pathlib.Path(d, "jq").chmod(0o755)
+        env = {"CW": str(w), "WORK": str(w), "OC_DATA": str(w / "data"), "REVIEW_PROMPT": f"{d}/rules", "PR_JSON": f"{d}/pr.json", "EVENT_SHA": H, "PR_NUM": "7",
+               "GITHUB_REPOSITORY": "o/r", "GITHUB_REPOSITORY_OWNER": "o", "REPO": "r", "DRAFT": "false", "base": "b" * 40, "base_ref": "main", "nonce": "n", "what": "x"}
+        rc, out = bash('set -euo pipefail\nshopt -s inherit_errexit\npr=$(cat "$PR_JSON")\n' + script, env, d)
+        return rc, out[-300:], {str(p.relative_to(w)): p.read_bytes() for p in w.rglob("*") if p.is_file()}
+
+
+def fenced(prompt):
+    m = re.search(rb"\nBEGIN-PR-([0-9a-f]+)\n(.*)\nEND-PR-\1\n", prompt, re.S)
+    return m.group(2) if m else None
+
+
+for who, script, name, read in (("claude", CUT_CL, "data/pr.md", lambda b: b), ("opencode", CUT_OC, "data/prompt.md", fenced)):
+    for what, body in (("of 200000 bytes", "x" * 200000), ("that is short", "one\n\ntwo")):
+        rc, out, tree = described(script, body)
+        whole = f"Title: T\n\n{body}\n".encode()
+        got = read(tree.get(name, b""))
+        check(rc == 0 and got == whole[:CUT], f"J1 {who}: a description {what}: exit 0, {'its first 32768 bytes' if len(whole) > CUT else 'whole'}",
+              f"({rc} {len(got or b'')} {out!r})")
+        check(set(tree) == {name}, f"J2 {who}: ... and no other file is left", sorted(tree))
+    rc, out, tree = described(script, "x", jq_fails=True)
+    check(rc != 0, f"J3 {who}: a jq that fails fails the step", f"({rc} {out!r})")
 
 # ---- W -------------------------------------------------------------------
 ver = lambda name, src: tuple(int(x) for x in once(r"^# " + name + r"-template: v(\d+)\.(\d+)\.(\d+) ", src, f"{name}'s version"))

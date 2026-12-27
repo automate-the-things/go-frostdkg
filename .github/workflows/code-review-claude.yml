@@ -703,8 +703,10 @@ jobs:
           # v1.3.4 (F5): Claude reads text only; a binary entry would be approved unread.
           nbin=$(grep -cE '^(Binary files .* differ|GIT binary patch)$' "$CW/data/change.diff" || true)
           [ "${nbin:-0}" -eq 0 ] || unavailable "the diff has $nbin binary entries, which Claude cannot read"
-          jq -r '"Title: \(.title // "")\n\n\(.body // "")"' <<<"$pr" | head -c 32768 > "$CW/data/pr.md"
-          rm -f "$CW/gha.hdr" "$CW/gha.out"
+          # LOCAL: the first 32768 bytes of the title and description. The whole text is a file outside data/, removed below.
+          jq -r '"Title: \(.title // "")\n\n\(.body // "")"' <<<"$pr" > "${CW:?}/pr.full"
+          head -c 32768 "$CW/pr.full" > "$CW/data/pr.md"
+          rm -f "$CW/gha.hdr" "$CW/gha.out" "${CW:?}/pr.full"
           nonce=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
           printf '%s\n' "$nonce" > "$CW/nonce"
           {

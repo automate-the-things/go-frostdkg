@@ -1,6 +1,6 @@
 # DKG transports
 
-> **Status: NORMATIVE** · Scope: `pkg/transport` and its subpackages · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: `pkg/transport` and its subpackages · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 A transport connects one coordinator to the participants of a DKG session and carries messages between them. For signatures, wire formats and error values, see the [API and wire reference](api.md).
@@ -327,7 +327,7 @@ Package `pkg/transport/libp2p` has five more components, and [peer discovery](..
 
 | Component | Default | How to switch it on | Used by the libp2p coordinator and participant |
 |---|---|---|---|
-| Circuit relay | No relay manager | `HostConfig.RelayConfig` with `EnableRelay`, or `NewRelayEnabledHost` | Only at host level, if you pass a `HostConfig` with it. They do not join over a limited relayed connection |
+| Circuit relay | No relay manager | `RelayConfig` with `EnableRelay`, set in `HostConfig` or passed to `NewRelayEnabledHost` | Only at host level, if you pass a `HostConfig` with it. They do not join over a limited relayed connection |
 | Connection pool | Off | `HostConfig.EnableConnectionPool` or `HostConfig.ConnectionPool` | Only at host level, if you pass a `HostConfig` with it. They do not tag peers or record streams |
 | QoS | Off | `HostConfig.EnableQoS` or `HostConfig.QoS` | **No.** The manager is created, but no DKG message passes through it |
 | GossipSub | Not created | `NewPubSubManager` on your own host | **No** |

@@ -43,6 +43,8 @@ make integration-test-pkcs11
 make coverage-pkcs11   # writes coverage/pkcs11.out and coverage/pkcs11.html
 ```
 
+Both targets fail if the PKCS#11 module file does not exist, because `TestPKCS11Available` fails. `make coverage-pkcs11` then writes no HTML report.
+
 `make integration-test-pkcs11-ed25519` and `make integration-test-pkcs11-secp256k1` run no tests: their `-run` filters match no test name.
 
 ## Troubleshooting

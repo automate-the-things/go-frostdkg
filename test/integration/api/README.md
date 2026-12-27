@@ -62,7 +62,7 @@ type TestAction interface {
 
 ## Example
 
-This is the pattern for a network transport:
+This is the pattern for a network transport. Put it in a test file in its own folder, with the `integration` build tag. Import `context`, `testing`, `time`, `github.com/stretchr/testify/require`, and this module's `pkg/transport` and `test/integration/api`:
 
 ```go
 func TestMyTransport(t *testing.T) {

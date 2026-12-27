@@ -18,6 +18,8 @@ The ristretto255 file carries the Ed25519 name and group in its `config` block. 
 
 ## Usage
 
+This fragment goes inside a function. Import `fmt`, `log` and `github.com/jeremyhahn/go-frostdkg/test/testvectors`.
+
 ```go
 vectors, err := testvectors.GetEd25519Vectors()
 if err != nil {

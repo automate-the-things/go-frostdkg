@@ -1,6 +1,6 @@
 # Release engineering
 
-> **Status: NORMATIVE** · Scope: how a version tag becomes release files and a container image · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: how a version tag becomes release files and a container image · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This page is for maintainers who cut a release or change the

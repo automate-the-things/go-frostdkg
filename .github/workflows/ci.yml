@@ -16,6 +16,10 @@
 # host-specific steps are guarded on github.server_url (devops.md §1).
 
 name: CI
+# From ci-template v1.81: a pull_request run's title names its PR number, base
+# and head, so pr-closed.yml cancels only that PR's runs. Every other event
+# keeps a plain title: event and ref.
+run-name: "${{ github.event_name == 'pull_request' && format('CI: PR #{0} into {1} at {2}', github.event.pull_request.number, github.event.pull_request.base.ref, github.event.pull_request.head.sha) || format('CI: {0} on {1}', github.event_name, github.ref_name) }}"
 
 on:
   push:
@@ -71,7 +75,7 @@ permissions:
   security-events: write
 
 env:
-  GO_VERSION: '1.27.3'        # latest stable — bumped portfolio-wide (devops.md §9)
+  GO_VERSION: '1.27.5'        # latest stable — bumped portfolio-wide (devops.md §9)
   COVERAGE_THRESHOLD: 60      # CUSTOMIZE: matches COVERAGE_THRESHOLD in the Makefile
   # No GOPROXY/GOSUMDB overrides here on purpose. The runner injects
   # GOPRIVATE=github.com/jeremyhahn/* plus the tokenised GIT_CONFIG rewrite to
@@ -154,6 +158,11 @@ jobs:
           python3 -I .github/workflows/testdata/code-review-v51213-tests.py .github/workflows/code-review.yml
           python3 -I .github/workflows/testdata/code-review-v51214-tests.py .github/workflows/code-review.yml
           python3 -I .github/workflows/testdata/code-review-v51215-tests.py .github/workflows/code-review.yml
+          # LOCAL: the suite code-review.yml v5.22.1 and code-review-claude.yml v1.3.8 name.
+          python3 -I .github/workflows/testdata/code-review-v5221-tests.py .github/workflows/code-review.yml
+          # LOCAL: the not-code and exemption suite, and the scoped-round suite.
+          python3 -I .github/workflows/testdata/code-review-v5210-tests.py .github/workflows/code-review.yml
+          python3 -I .github/workflows/testdata/code-review-v5220-tests.py .github/workflows/code-review.yml
 
   security:
     name: Security

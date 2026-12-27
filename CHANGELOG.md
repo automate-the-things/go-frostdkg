@@ -12,6 +12,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `make lint` and the CI Lint job run actionlint over `.github/workflows/`
   (pinned v1.7.13), and the shellcheck findings it reported in `ci.yml` and
   `release.yml` are fixed by quoting, not silenced (#47).
+- Go 1.27.5 (was 1.27.3) in `go.mod`, the integration and devcontainer
+  images, and the CI and release workflows.
+- The CI templates are at the handbook's current versions: `code-review.yml`
+  v5.22.1 (was v5.14.3), `automerge.yml` v13.8 (was v10), and
+  `.github/actionlint.yaml` with the template's runner labels; added
+  `code-review-claude.yml` v1.3.8, `code-review-on-ci.yml` v1.1.4,
+  `failure-issue.yml` v1.2, `pr-closed.yml` v1 and `codeql.yml` v1.3 (CodeQL
+  for `actions` and `go`, on main, in the merge queue and weekly, while
+  `vars.CODEQL_ADVANCED` is `true`). The code-review template tests in
+  `.github/workflows/testdata/` are the current copies, so the Lint job's
+  "Code review template tests" pass again. `ci.yml` stays on ci-template v1.15.
+  Local changes: the Lint job also runs `code-review-v5221-tests.py`, the
+  Claude fallback accepts Codex's hosted job that ended `success` when
+  `REVIEW_GATE` is `status`, and an approval already on the head stops a
+  second Claude review (#122).
+
+### Security
+
+- govulncheck and Trivy findings cleared: the Go 1.27.5 standard library
+  (GO-2026-7052, GO-2026-7051, GO-2026-7049, GO-2026-7039, GO-2026-7038,
+  GO-2026-7037, GO-2026-6859); `github.com/pion/dtls/v2`, which has no fixed
+  version, is out of the module graph (go-libp2p v0.51.0,
+  go-libp2p-pubsub v0.19.0, go-libp2p-kad-dht v0.39.0, boxo v0.38.0);
+  `golang.org/x/net` v0.64.0, OpenTelemetry v1.47.0 (GO-2026-6974),
+  `pion/dtls/v3` v3.1.14, `pion/stun/v3` v3.1.5 (GO-2026-6163) and
+  `klauspost/compress` v1.20.2 (CVE-2026-116591). GOVULN_ALLOW is unchanged.
 
 ## [0.3.0-alpha] - 2026-08-15
 

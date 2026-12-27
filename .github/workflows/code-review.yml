@@ -640,27 +640,46 @@ env:
        account: (if .account == "token-4" then "" else .account end)}
   # v5.22.0 (ruling 2105): THE SCOPE OF A ROUND (jq; the PR's reviews, $u the reviewer, $s the head): the findings of $u's
   # latest verdict on another head, or null (a full round) when it lists none of P0 to P2 or left files unread.
+  # LOCAL: the findings are read from the findings part: after the one "### Findings" of a Codex body, which the post step
+  # writes; after the first findings heading of any other body, or all of it when it has none. A verdict that asks for
+  # changes gives null when it lists no blocking finding, or when a line may name one that is not read as a finding.
   REVIEW_SCOPE_JQ: |
-    def item: test("^([-*+]|[0-9]+[.)]|#{1,6})\\s+(\\*\\*|__|\\[)?P[0-3]\\b") or test("^(\\*\\*|__|\\[)P[0-3]\\b");
+    def item: test("^(([-*+]|[0-9]+[.)]|#{1,6})\\s+)+(\\*\\*|__|\\[)*([0-9]+[.)]\\s+)?(\\*\\*|__|\\[)*P[0-3]\\b") or test("^(\\*\\*|__|\\[)+([0-9]+[.)]\\s+)?(\\*\\*|__|\\[)*P[0-3]\\b");
     def stop: test("^\\s*(#{1,6}\\s|<!--|VERDICT:)");
     def prio: (capture("^[^P]*P(?<p>[0-3])") | "P" + .p) // "P3";
+    def follow: test("^## Follow-up \\(not blocking\\)");
+    def lead: test("^[^A-Za-z0-9]*([0-9]+[.):]?[^A-Za-z0-9]+)*P[01]\\b(?!\\s+(and|or|to|through|requests?)\\b)(?![/,])");
+    def named: test("^[^A-Za-z0-9]*([0-9]+[.):]?[^A-Za-z0-9]+)*(finding|issue|severity|priority)\\b[^A-Za-z]*P[01]\\b"; "i")
+      or test("^\\s*([-*+|>]|#{1,6}\\s|[0-9]+[.)]\\s|__).*\\bP[01]\\b");
     [ .[] | select(type == "object" and .user.login? == $u and (.state | IN("APPROVED", "CHANGES_REQUESTED", "REQUEST_CHANGES", "DISMISSED")))
           | (.body // "") as $b
           | ($b | capture("<!-- codex-review:verdict head=(?<h>[0-9a-f]{40})(?<a>[^>]*)-->")) as $m
           | select($m.h != $s)
-          | {id, head: $m.h, round: (($m.a | capture("\\bround=(?<r>[0-9]+)\\b") | .r | tonumber) // null), body: $b} ]
+          | {id, state, head: $m.h, round: (($m.a | capture("\\bround=(?<r>[0-9]+)\\b") | .r | tonumber) // null), body: $b} ]
     | sort_by(.id) | last
     | if . == null or (.body | test("(^|\n)### Not read in full\n")) then null
       else . as $v
-        | (reduce (.body | split("\n")[]) as $x ({o: [], in: false, list: false, end: false};
-             if .end then .
-             elif ($x | test("^## Follow-up \\(not blocking\\)")) then .end = true
+        | (.body | split("\n")) as $l
+        | (.body | test("<!-- codex-review:verdict [^>]*-->\n<!-- (claude|opencode)-review:verdict ") | not) as $codex
+        | (.state != "APPROVED" and (.state != "DISMISSED" or ([.body | match("(^|\n)## Codex review: ([^\n]*)").captures[1].string] | first) != "Approve")) as $asks
+        | [ range($l | length) | select(. as $i | $l[$i] | if $codex then . == "### Findings" else test("^#{1,6}\\s+(\\*\\*)?Findings\\b"; "i") end) ] as $at
+        | (if ($at | length) > 0 then $at[0] + 1 elif $codex then ($l | length) else 0 end) as $from
+        | (reduce $l[$from:][] as $x ({o: [], in: false, list: false, end: false, lost: false};
+             if .end then (if ($x | item) and ($codex or ($at | length) == 0) then .lost = true else . end)
+             elif ($x | follow) then .end = true
              elif ($x | item) then .o += [$x] | .in = true | .list = ($x | test("^([-*+]|[0-9]+[.)])\\s"))
-             elif .in and (($x | stop) or (.list and ($x | test("^\\S")))) then .in = false
-             elif .in then .o[(.o | length) - 1] += "\n" + $x
-             else . end)
-           | .o | map(sub("\\s+$"; ""))) as $f
-        | if any($f[]; prio | IN("P0", "P1", "P2")) and ($f | join("") | length) <= 60000
+             else (if .in and (($x | stop) or (.list and ($x | test("^\\S")))) then .in = false else . end)
+               | (if $codex then .
+                  elif .in then (.o[-1] | prio) as $p
+                    | if ($x | lead) or (($x | named) and any($x | match("\\bP[01]\\b"; "g").string; . != $p)) then .lost = true else . end
+                  elif ($x | lead or named) then .lost = true else . end)
+               | if .in then .o[(.o | length) - 1] += "\n" + $x else . end
+             end)) as $r
+        | ($r.o | map(sub("\\s+$"; ""))) as $f
+        | (([$l[] | capture("^(?<s>P0[P0-3, and]*) requests? changes") | [.s | match("P[0-3]"; "g").string]] | last) // ["P0", "P1"]) as $block
+        | (if $codex then ($at | length) > 1 else any($l[:$from][]; item or lead) end) as $front
+        | if $asks and ($r.lost or $front or (any($f[]; prio | IN($block[])) | not)) then null
+          elif any($f[]; prio | IN("P0", "P1", "P2")) and ($f | join("") | length) <= 60000
           then {head: $v.head, round: $v.round, findings: $f} else null end
       end
   # v5.20.0 (ruling 1900, no silent failure): cr_notice KEY ...

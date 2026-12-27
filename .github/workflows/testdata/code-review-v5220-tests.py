@@ -12,7 +12,8 @@ the network.
   A. The scope: the reviewer's latest verdict on another head, when it lists
      a finding of P0 to P2. None, a verdict on this head only, another
      account's, an approval with no such finding or a verdict that left files
-     unread: a full round.
+     unread: a full round. LOCAL: so is a change request whose blocking
+     findings cannot all be read; free text before the findings ends nothing.
   B. The review step: the earlier head an ancestor -> a scoped prompt (the
      findings numbered and verbatim, the fix diff), the fix diff's files; a
      head that is missing or no ancestor -> a full round and a notice; no
@@ -216,6 +217,38 @@ def main():
         check(s is not None and s["round"] == 3 and s["findings"] == ["### P1: the token is logged\n\nauth.go:12 writes it.\n\nMore.", "**P2** naming (x.go:1)\n\ntext"],
               f"A10 a Claude verdict of the same account (headings, no list): scoped, prose and the verdict line left out ({s})")
         check(scope([review(1, "COMMENTED", codex_body(H1, 1, [one]))]) is None, "A11 a comment is no verdict")
+
+        # LOCAL: ---- A14 to A27: every blocking finding of a change request is accounted for, else a full round ----
+        FU = "## Follow-up (not blocking)"
+        def codex_said(summary, items, **kw):
+            return codex_body(H1, 1, items, **kw).replace("The summary.", summary)
+        def claude_said(text, state="CHANGES_REQUESTED"):
+            return scope([review(1, state, f"<!-- codex-review:verdict head={H1} round=3 -->\n<!-- claude-review:verdict head={H1} model=claude-x -->\n{text}\n")])
+        def found(s):
+            return None if s is None else s["findings"]
+        s = found(scope([review(1, "CHANGES_REQUESTED", codex_said(f"Read it.\n\n{FU}\n\nNothing.", [one, two]))]))
+        check(s == [one.rstrip(), two.rstrip()], f"A14 the follow-up heading in a Codex summary does not end the reading ({s})")
+        s = found(claude_said(f"Summary.\n\n{FU}\n\nNothing.\n\n### Findings\n\n{one}\n{two}\n{FU}\n\n- **P0** elsewhere (z.go:1)"))
+        check(s == [one.rstrip(), two.rstrip()], f"A15 ... nor in a Claude summary; the section after the findings stays out ({s})")
+        check(claude_said(f"Summary.\n\n{two}\n{FU}\n\n{one}") is None, "A16 a finding after the follow-up heading of a body with no findings heading: a full round")
+        s = found(claude_said("### Findings\n\n### 1. P1: the token is logged\n\nauth.go:12\n\n- **P2** naming (x.go:1)"))
+        check(s == ["### 1. P1: the token is logged\n\nauth.go:12", "- **P2** naming (x.go:1)"], f"A17 a numbered P1 heading beside a P2 list item: both are findings ({s})")
+        for n, form in enumerate(("### 1) **P1** t", "1. **[P1] t**", "- 1. P1 t", "**1. P1** t", "### [P1] t")):
+            s = found(claude_said(f"### Findings\n\n{form}\n\n{two}"))
+            check(s == [form, two.rstrip()], f"A18.{n} the form '{form}' is a finding ({s})")
+        check(scope([review(1, "CHANGES_REQUESTED", codex_body(H1, 1, [two]))]) is None, "A19 a Codex change request that lists only a P2, while P0 and P1 block: a full round")
+        body = codex_body(H1, 1, [two]).replace("P0 and P1 request changes; P2 and P3 are advisory.", "P0, P1 and P2 request changes; P3 is advisory.")
+        check(found(scope([review(1, "CHANGES_REQUESTED", body)])) == [two.rstrip()], "A20 ... and scoped when the review says that P2 blocks")
+        check(claude_said(f"I could not finish.\n\n{two}") is None, "A21 a Claude change request with no readable blocking finding: a full round")
+        for n, form in enumerate(("### The token is logged (P1)", "Severity: P1", "| P1 | auth.go | the token is logged |", "P1: the token is logged", "### Blocking: P0 in auth.go")):
+            check(claude_said(f"### Findings\n\n{one}\n{form}\n\ntext") is None, f"A22.{n} a blocking finding in the form '{form}' beside a readable one: a full round")
+        check(claude_said("### Findings\n\n**P2** naming\n\n> P1: the token is logged\n\n**P1** a blocker") is None, "A23 ... or inside the text of another finding")
+        check(claude_said(f"### P1: the token is logged\n\n### Findings\n\n{one}") is None, "A24 ... or before the findings heading")
+        check(scope([review(1, "CHANGES_REQUESTED", codex_said("Read it.\n\n### Findings\n\nNone here.", [one]))]) is None, "A25 two findings headings in a Codex body: a full round")
+        s = found(claude_said("### P1: the token is logged\n\n**Severity:** P1\n\nP0 and P1 request changes; P2 and P3 are advisory."))
+        check(s is not None and len(s) == 1, f"A26 a finding that states its own priority again, and the rule line: scoped ({s})")
+        s = found(scope([review(1, "DISMISSED", codex_body(H1, 1, [two]).replace("Codex review: X", "Codex review: Approve"))]))
+        check(s == [two.rstrip()], f"A27 a dismissed approval that lists a P2: scoped, as before ({s})")
 
         # the guard's lines
         def guard_run(reviews):

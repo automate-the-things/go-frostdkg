@@ -1,6 +1,6 @@
 # Host keys and share encryption
 
-> **Status: NORMATIVE** · Scope: host keys and share encryption in `pkg/dkg` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: host keys and share encryption in `pkg/dkg` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 A host key is a participant's long-lived identity key. The DKG uses it for two things: ECDH, to encrypt shares, and signing, for [CertEq](../certeq/engineering.md). The `HostKey` interface lets you keep that key in software, an HSM or a TPM. go-frostdkg ships only the software version.
@@ -17,7 +17,7 @@ No network transport runs these functions. `RunDKG` returns `transport.ErrDKGNot
 | `FROSTDKGEnc...` | Share encryption layer applied; the requirement above still holds | Returns the CertEq input; you run CertEq |
 | `FROSTDKGFull...` | Share encryption layer applied; the requirement above still holds | CertEq included |
 
-The participant functions of `FROSTDKGEnc...` and all `FROSTDKGFull...` functions have a version ending in `WithHostKey`. Those participant versions take a `HostKey` instead of raw secret key bytes.
+The participant functions of `FROSTDKGEnc...` and all `FROSTDKGFull...` functions have a version ending in `WithHostKey`. In those versions, the first participant step takes a `HostKey` instead of raw secret key bytes.
 
 The threshold and the number of participants must each be at least 2. The maximum number of participants is 65535. Participant indexes start at 0.
 
@@ -173,7 +173,7 @@ Use an output only after the finalize step succeeds. It holds `SecretShare`, `Th
 | `ErrHostKeyZeroized` | The software key was already zeroized |
 | `ErrHostKeyECDHFailed` | ECDH failed, for example on an invalid public key |
 | `ErrHostKeySignFailed` | Signing failed |
-| `ErrFROSTDKGDecryptionFailed` | Share decryption failed: wrong data length, an invalid share scalar or, in the `WithHostKey` step 2, an invalid nonce or any `ECDH` error. With a raw key, an invalid scalar in your own share returns the go-frost error instead. Step 1 returns `ECDH` errors unchanged |
+| `ErrFROSTDKGDecryptionFailed` | Share decryption failed: wrong data length, an invalid share scalar or, in the `WithHostKey` step 2, an invalid nonce or any `ECDH` error. With a raw key, only data that is too short has the wrong length: extra bytes are ignored. With a raw key, an invalid nonce or an invalid scalar in your own share returns the go-frost error instead. Step 1 returns `ECDH` errors unchanged |
 | `ErrFROSTDKGShareVerificationFailed` | The summed share does not match the commitments; the sender is not named |
 
 ## CLI
@@ -204,7 +204,7 @@ See the [CLI reference](../dkg/cli.md) for all flags.
 make test-dkg                  # pkg/dkg, no build tag
 make test-cli                  # cmd/frostdkg, no build tag
 make integration-test-local    # all packages, tag: integration
-make integration-test-pkcs11   # PKCS#11 scaffold, tags: integration pkcs11
+make integration-test-pkcs11   # PKCS#11 scaffold, needs SoftHSM2, tags: integration pkcs11
 ```
 
 Unit tests in `pkg/dkg`:
@@ -227,8 +227,8 @@ CLI tests in `cmd/frostdkg`:
 | Test file | Build tag | What it checks |
 |-----------|-----------|----------------|
 | `hostkey_test.go` | None | `--hostkey` parsing and key generation |
-| `ciphersuite_test.go` | None | Every CLI ciphersuite can generate a host key |
-| `factory_test.go` | None | `--hostpubkeys` is rejected as not implemented |
+| `ciphersuite_test.go` | None | Every CLI ciphersuite exists in the library and has a host key generator |
+| `factory_test.go` | None | `--hostpubkeys` is rejected as not implemented; `participant` with mock transports |
 | `cli_test.go` | `integration` | The `participant` command and its flags |
 
 To test failures, the tests pass a mock `HostKey` with failing calls, a random source that fails, or a group that fails to serialize.

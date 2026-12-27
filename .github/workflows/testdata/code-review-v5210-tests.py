@@ -122,7 +122,7 @@ def srvname(path):
 
 
 def split(files, base=None, head=None, ext=None, ext_code=None, trees=True, truncated=False, blobs=None, facts=True,
-          gen=None, checks=None, held=False):
+          gen=None, checks=None, held=False, call_=None, env=None):
     """cr_split over FILES with cr_not_code_re and cr_facts against the stub forge. base/head: {path: (mode, content)}
     for the two trees (default: every changed name, a regular file at both)."""
     names = [n for f in files if isinstance(f, dict) for n in (f.get("filename"), f.get("previous_filename")) if isinstance(n, str)]
@@ -154,9 +154,10 @@ def split(files, base=None, head=None, ext=None, ext_code=None, trees=True, trun
                 else 'cr_split "$F" "$(cr_not_code_re "$B")"')
         if held:
             call = 'cr_held "$(cat "$F")" "$B" "$H" && printf \'{"held": %s}\\n\' "$CR_HELD"'
-        rc, out = bash(CURL + NOT_CODE_SH + call,
+        # LOCAL: call_ is a script of its own, run with env added.
+        rc, out = bash(CURL + (NOT_CODE_SH + call if call_ is None else call_),
                        {"F": p, "D": d, "B": BASE, "H": HEAD, "FORGE": "github", "NON_CODE_PATHS": NON_CODE_PATHS,
-                        "REPO_API": "https://api.test/repos/o/r"}, d)
+                        "REPO_API": "https://api.test/repos/o/r", **(env or {})}, d)
     try:
         return json.loads([x for x in out.strip().splitlines() if x.startswith("{")][-1]) if rc == 0 else None
     except (ValueError, IndexError):
@@ -623,6 +624,53 @@ check("L a push, an open and a reopen are round events in norunner and the guard
 check("L on GitHub a code head needs no request label (the label checks are Gitea's)",
       '[ "$FORGE" != github ] && ! jq -e \'index("code-review") != null\'' in WF or
       'if [ "$FORGE" != github ] && ! jq -e \'index("code-review") != null\' <<<"$labels"' in WF)
+
+# LOCAL: C, the review floor: a held dependency file is sensitive, and the hold list is the approval gate's.
+m = re.search(r"\n( {10}# v1\.3\.6 \(ruling 2029\)[^\n]*\n.*?\n)(?= {10}printf '%s\\n' \"\$pr\" > \"\$W/pr\.json\"\n)", CLL, re.S)
+SPLIT_SENS = textwrap.dedent(m.group(1)) if m else ""
+m = re.search(r"\n( {10}fl=\$\(.*?unavailable \"the review floor could not be computed\"\n)", CLL, re.S)
+FLOOR = textwrap.dedent(m.group(1)) if m else ""
+check("C the wait step's split, sensitive and floor lines are read", "cr_split" in SPLIT_SENS and "sens=" in SPLIT_SENS and "CLAUDE_FLOOR_JQ" in FLOOR)
+FENV = {**AENV, "REVIEW_TIER": env_scalar("REVIEW_TIER"), "DEEP_REVIEW_PATHS": env_block("DEEP_REVIEW_PATHS"),
+        "REVIEW_LARGE_FILES": env_scalar("REVIEW_LARGE_FILES"), "CLAUDE_FLOOR_JQ": env_block("CLAUDE_FLOOR_JQ"), "HEAD_APPROVAL_JQ": HAJ,
+        "CLAUDE_DEEP_MODEL": "claude-deep", "GITHUB_REPOSITORY": "o/r", "base_sha": BASE, "EVENT_SHA": HEAD}
+del FENV["CR_HELD"]
+
+
+def floor(files, block={"NON_CODE_PATHS": NON_CODE_PATHS, "NOT_CODE_SH": NOT_CODE_SH}, **kw):
+    """The wait step's lines over FILES -> {state, tier, sens, held, model, effort}; the route asks for effort low."""
+    script = ("set -euo pipefail\nshopt -s inherit_errexit\nW=$D GITHUB_OUTPUT=$D/out\ncp \"$F\" \"$W/files.json\"\nprintf '%s' \"$ENVJ\" > \"$W/env.json\"\n"
+              "stop() { echo '{\"state\": \"stop\"}'; exit 0; }\nunavailable() { echo '{\"state\": \"unavailable\"}'; exit 0; }\n"
+              "n=$(jq length \"$F\")\n" + SPLIT_SENS + "route='{\"claude_model\": \"claude-route\", \"claude_effort\": \"low\", \"account\": \"\"}'\n" + FLOOR +
+              "jq -c --arg t \"$tier\" --argjson s \"$sens\" --arg h \"${CR_HELD-unset}\" '{state: \"review\", tier: $t, sens: $s, held: $h, model, effort}' <<<\"$fl\"\n")
+    return split(files, call_=script, env={**FENV, "ENVJ": json.dumps(block)}, **kw) or {}
+
+
+GO_, MOD_ = {"filename": "pkg/x/a.go", "status": "modified"}, {"filename": "go.mod", "status": "modified"}
+trees = lambda new: {"base": {"pkg/x/a.go": ("100644", ""), "go.mod": ("100644", GOMOD)}, "head": {"pkg/x/a.go": ("100644", ""), "go.mod": ("100644", new)}}
+REQ = trees(GOMOD.replace(")\n", "\tgithub.com/c/d v1.0.0\n)\n"))
+LOW = {"state": "review", "tier": "default", "sens": False, "held": "[]", "model": "claude-route", "effort": "low"}
+f = floor([GO_, MOD_], **REQ)
+check("C an ordinary Go file and a new requirement in go.mod: sensitive, effort high, on the route's model",
+      f == {**LOW, "sens": True, "held": '["go.mod"]', "effort": "high"}, f)
+f = floor([GO_])
+check("C the same change without go.mod: not sensitive, the route's effort", f == LOW, f)
+f = floor([GO_, MOD_], **trees(GOMOD.replace("v1.2.0", "v1.3.0")))
+check("C the same change with a version bump and no new requirement: not sensitive, the route's effort", f == LOW, f)
+f = floor([GO_, MOD_], trees=False, **REQ)
+check("C with the trees unread the dependency file is held: sensitive, effort high", f.get("sens") is True and f.get("effort") == "high", f)
+for what, block in (("no split rules on the default branch", {}),
+                    ("a split with no hold list", {"NON_CODE_PATHS": NON_CODE_PATHS, "NOT_CODE_SH": NOT_CODE_SH
+                                                   + "cr_split() { echo '{\"code\": [{\"filename\": \"pkg/x/a.go\"}], \"not\": []}'; }\n"})):
+    f = floor([GO_], block=block)
+    check(f"C {what}: the head counts as sensitive, effort high", f.get("state") == "review" and f.get("sens") is True and f.get("effort") == "high", f)
+DG = {"gen": [{"pattern": "^dist/.+$", "check": "proto regen"}], "checks": OK}
+for what, fs, want in (("a verified generated dist/package.json", [GO_, {"filename": "dist/package.json", "status": "added"}], []),
+                       ("requirements.txt renamed to a verified generated file",
+                        [GO_, {"filename": "dist/app.js", "status": "renamed", "previous_filename": "requirements.txt"}], ["dist/app.js", "requirements.txt"])):
+    f, h = floor(fs, **DG), split(fs, held=True, **DG)
+    check(f"C {what}: the hold list is the approval gate's, {want}",
+          h == {"held": want} and f.get("held") == json.dumps(want, separators=(",", ":")) and f.get("sens") is bool(want), f"{f} {h}")
 
 # C: code-review-claude.yml's wait step.
 m = re.search(r"^  wait:\n(.*?)(?=^  [A-Za-z_-]+:\n|\Z)", CLL, re.S | re.M)

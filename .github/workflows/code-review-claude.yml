@@ -549,14 +549,17 @@ jobs:
           n=$(jq '.changed_files // -1' <<<"$pr")
           # v1.3.6 (ruling 2029): the code files alone set the tier; a head with no code file is not Claude's.
           code=$(jq -c --argjson n "$n" 'if length == $n then [.[] | {filename, previous_filename}] else null end' "$W/files.json") || code=null
-          notcode='[]'
+          notcode='[]' held=''  # LOCAL: held is the split's hold list, for cr_sensitive below; empty when it is not read.
           if nc=$(jq -er '.NON_CODE_PATHS' "$W/env.json") && ncs=$(jq -er '.NOT_CODE_SH' "$W/env.json"); then
             export NON_CODE_PATHS=$nc
             eval "$ncs"
+            # LOCAL: the generated-file patterns too, as every split of code-review.yml passes them, so the lists are the approval gate's.
             split=$(FORGE=github cr_split "$W/files.json" "$(FORGE=github cr_not_code_re "$base_sha" -H @"$W/gha.hdr" -H 'Accept: application/vnd.github+json')" \
-                      "$(FORGE=github cr_facts "$W/files.json" "$base_sha" "$EVENT_SHA" -H @"$W/gha.hdr" -H 'Accept: application/vnd.github+json')") ||
+                      "$(FORGE=github cr_facts "$W/files.json" "$base_sha" "$EVENT_SHA" -H @"$W/gha.hdr" -H 'Accept: application/vnd.github+json')" \
+                      "$(FORGE=github cr_gen_re "$base_sha" "$EVENT_SHA" -H @"$W/gha.hdr" -H 'Accept: application/vnd.github+json')") ||
               unavailable "the changed files could not be split into code and not code"
             notcode=$(jq -c '.not' <<<"$split")
+            held=$(jq -ce '.hold | arrays' <<<"$split") || held=''
             if [ "$code" != null ]; then
               code=$(jq -c '.code' <<<"$split")
               [ "$(jq length <<<"$code")" -gt 0 ] || stop "no code file changed on this head (ruling 2029): code-review.yml approves it once CI Gate is green."
@@ -564,7 +567,12 @@ jobs:
           fi
           echo "notcode=$notcode" >> "$GITHUB_OUTPUT"
           tier=$(jq -nc --argjson f "$code" --arg r "${GITHUB_REPOSITORY#*/}" '{labels: [], repo: $r, files: $f} | '"$REVIEW_TIER" | jq -r '.tier') || tier=deep
-          sens=$(jq -c --argjson n "$n" "$HEAD_APPROVAL_JQ"'cr_paths($n) | if . == null then true else (cr_sensitive | length > 0) end' "$W/files.json") || sens=true
+          # LOCAL: a held dependency file is sensitive, as at the approval gate; with no hold list the head is.
+          sens=true
+          if [ -n "$held" ]; then
+            export CR_HELD=$held
+            sens=$(jq -c --argjson n "$n" "$HEAD_APPROVAL_JQ"'cr_paths($n) | if . == null then true else (cr_sensitive | length > 0) end' "$W/files.json") || sens=true
+          fi
           printf '%s\n' "$pr" > "$W/pr.json"
           route=$(jq -nc --slurpfile p "$W/pr.json" --slurpfile e "$W/ev.json" --arg d "${REVIEW_DEFAULT:-}" --arg r "${REVIEW_ROUTES:-}" --arg rr "${REVIEW_ROUTES_REPO:-}" \
                     '$p[0] as $pr | {labels: [$pr.labels[]?.name], events: $e[0], author: ($pr.user.login // ""), author_id: ($pr.user.id // 0),

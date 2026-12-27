@@ -319,7 +319,7 @@ This is the JSON format that `frostdkg verify` reads and `frostdkg participant` 
 }
 ```
 
-The public key size depends on the [ciphersuite](#supported-ciphersuites). `timestamp` is in Unix seconds. `verify` checks format and lengths only. It does not prove that the secret share matches the public key.
+The public key size depends on the [ciphersuite](#supported-ciphersuites). `timestamp` is in Unix seconds. `verify` accepts only a 32-byte secret share, so it rejects an Ed448 share, which has 57 bytes. It checks format and lengths only, and does not prove that the secret share matches the public key.
 
 ## Protocol Layers
 

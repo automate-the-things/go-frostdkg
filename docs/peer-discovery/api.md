@@ -1,6 +1,6 @@
 # Peer discovery: Go API reference
 
-> **Status: NORMATIVE** · Scope: exported identifiers of `pkg/transport/libp2p/discovery.go` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: exported identifiers of `pkg/transport/libp2p/discovery.go` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 You can use discovery only from Go. No `frostdkg` flag, environment variable or configuration key switches it on. The package is `github.com/jeremyhahn/go-frostdkg/pkg/transport/libp2p`.
@@ -62,7 +62,7 @@ func NewDiscoveryService(h host.Host, cfg *DiscoveryConfig) (*DiscoveryService, 
 | `RefreshInterval` | `time.Duration` | 30 s | Time between routing table refreshes. Used only if `EnableAutoRefresh` is true, and must then be positive |
 | `FindPeersTimeout` | `time.Duration` | 30 s | Limit for one lookup. 0 ends every lookup at once |
 | `EnableAutoRefresh` | `bool` | `true` | Refresh the routing table in the background. Does not repeat lookups |
-| `MaxPeers` | `int` | 100 | Most peers one lookup returns. 0 does not mean unlimited: the lookup ends at the first other peer |
+| `MaxPeers` | `int` | 100 | Most peers one lookup returns. 0 does not mean unlimited: the lookup ends at the first other peer. A value above 100 has no effect: a lookup returns at most 100 |
 
 Values are not validated. Start from `DefaultDiscoveryConfig()` and change the fields you need.
 

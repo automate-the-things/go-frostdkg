@@ -1,6 +1,6 @@
 # Running a session over each protocol
 
-> **Status: NORMATIVE** · Scope: operating `frostdkg coordinator` and `frostdkg participant` over each protocol · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: operating `frostdkg coordinator` and `frostdkg participant` over each protocol · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 **No protocol can finish a distributed key generation (DKG).** Every participant
@@ -216,8 +216,8 @@ for some certificate file errors.
 | `http` | `https://https//` or `http://https//` | Remove the scheme from `--coordinator` |
 | `http` | `health check failed with status 400` | The coordinator uses TLS and you do not. Pass the TLS files |
 | `http` | `server gave HTTP response to HTTPS client` | You use TLS and the coordinator does not. Restart it with `--tls-cert` and `--tls-key` |
-| `http`, `quic` | `certificate is valid for` | The name in `--coordinator` is not in the certificate. Run `certgen` again with that name in `--hosts` |
-| `grpc` | `context deadline exceeded` | It covers every connection failure. Check the address, firewall, protocol and TLS files. To see the TLS error itself, try both sides with `http` |
+| `http`, `quic` | `certificate is valid for`, or `doesn't contain any IP SANs` | The name or address in `--coordinator` is not in the certificate. Run `certgen` again with it in `--hosts` |
+| `grpc` | `context deadline exceeded` | It covers every connection failure, and comes only after `--timeout` (300 seconds by default). Check the address, firewall, protocol and TLS files. To see the TLS error itself, try both sides with `http` |
 | `unix` | `context deadline exceeded` | Check that `--coordinator` is the same file as the coordinator's `--listen`. The default is a TCP address and does not work |
 | `libp2p` | `invalid multiaddr` | Use the full address that the coordinator printed, not `host:port` |
 | `libp2p` | `failed to extract peer info from` | The address has no `/p2p/<peer-id>` at the end |
@@ -226,7 +226,9 @@ for some certificate file errors.
 
 If the coordinator requires client certificates, an error with
 `remote error: tls:` means it refused yours. Add your `.crt` to its `--tls-ca`
-file and restart it. On `grpc` this also appears as `context deadline exceeded`.
+file and restart it. On `quic` the message is `(remote): tls: certificate required`
+and follows `DKG execution failed:`. On `grpc` this also appears as
+`context deadline exceeded`.
 
 ### A participant connects but cannot join
 
@@ -236,7 +238,7 @@ These follow `DKG execution failed:`.
 |----------|------------------|---------------|
 | `grpc`, `unix` | `participant index 3 out of range [0, 3)` | `--id` starts at 0 and must be below the coordinator's `--participants` |
 | `grpc`, `unix` | `transport: duplicate participant` | Another connected participant has this `--id`. Use a different one |
-| `quic` | `transport: unexpected message` | The coordinator refused the `--id`, for one of the two reasons above |
+| `quic` | `transport: unexpected message` or `session complete` | The coordinator refused the `--id`, for one of the two reasons above |
 | `grpc`, `unix`, `quic` | `serializer: unmarshal failed for codec` | Use the same `--codec` on both sides |
 | `http` | `session full` | All places are taken, including by earlier runs. Restart the coordinator |
 

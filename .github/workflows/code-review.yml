@@ -2818,6 +2818,7 @@ jobs:
                 owner_hold
                 echo "$REVIEWER approved $EVENT_SHA in the twin run that came first, after a $twin_waited s wait. Not reviewing it twice."
                 echo "skip=reviewed" >> "$GITHUB_OUTPUT"
+                echo "approved=true" >> "$GITHUB_OUTPUT"  # LOCAL: for the pending status after a failed step
                 exit 0
               fi
               die "the twin run on $EVENT_SHA that came first ended with no verdict after a $twin_waited s wait; re-run this job"
@@ -3034,6 +3035,8 @@ jobs:
             owner_hold "$labels"
             echo "$REVIEWER already reviewed $EVENT_SHA (a verdict standing or dismissed): one round per head."
             echo "skip=reviewed" >> "$GITHUB_OUTPUT"
+            # LOCAL: for the pending status after a failed step; a dismissed approval is none.
+            if jq -e "$HEAD_APPROVAL_JQ"'any(.[]; .state == "APPROVED" and (cr_gpu | not))' <<<"$mine" >/dev/null; then echo "approved=true" >> "$GITHUB_OUTPUT"; fi
             exit 0
           fi
 
@@ -3060,6 +3063,7 @@ jobs:
                 if [ "$why" = ok ]; then
                   echo "$REVIEWER already approved $EVENT_SHA. Not reviewing it twice."
                   echo "skip=reviewed" >> "$GITHUB_OUTPUT"
+                  echo "approved=true" >> "$GITHUB_OUTPUT"  # LOCAL: as above
                   exit 0
                 fi
                 again=1
@@ -4659,6 +4663,7 @@ jobs:
       # v5.13.0: THE GATE, AS THE LAST STEPS OF THE CODEX JOB (GitHub, a head ...
       # (older notes: the version entries in CHANGELOG-code-review.md)
       - name: Require a Codex approval of the head, or a no-review change
+        id: gate  # LOCAL: its outcome is skipped when an earlier step failed or was cancelled
         if: env.FORGE == 'github'
         timeout-minutes: 3
         working-directory: ${{ steps.clock.outputs.dir }}
@@ -5193,6 +5198,22 @@ jobs:
               echo "Run $id is newer on $EVENT_SHA and its gate (job $gate) ended red: re-run, so the newest suite reads this approval."
             fi
           done <<<"$newer"
+
+      # LOCAL: the gate step posts the commit status, and does not run after a failed or cancelled step: the head is pending
+      # then too. A run that skipped the review of an approved head posts nothing. The job's result stays as it is.
+      - name: Post a pending status when the job stopped before its gate
+        if: >-
+          (failure() || cancelled())
+          && env.FORGE == 'github' && env.REVIEW_GATE == 'status'
+          && steps.gate.outcome == 'skipped' && steps.guard.outputs.approved != 'true'
+        timeout-minutes: 3
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          eval "$CR_STATUS_SH"
+          cr_status pending "Not approved yet: the Code Review (codex) job stopped before its gate; its log says why" "$EVENT_SHA" ||
+            echo "::warning::Code Review: cannot post the commit status Code Review on $EVENT_SHA" >&2
 
       - name: Remove the API steps' directory
         if: always() && steps.clock.outputs.dir != ''

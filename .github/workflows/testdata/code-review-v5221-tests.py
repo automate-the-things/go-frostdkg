@@ -26,7 +26,8 @@ Nothing reaches the network and no model runs.
   H. LOCAL: failure-issue.yml updates and closes only its own issue: the
      title, the author and the marker of the workflow and the ref.
   I. LOCAL: the gate's job fails when its commit status is not posted, a
-     pending one too.
+     pending one too. A job that stopped before its gate step posts one
+     pending status, and none on a head the guard found approved.
   J. LOCAL: the title and description a reviewer reads are the first 32768
      bytes; a long description does not fail the step, a failed jq does.
   K. LOCAL: needs-owner taken off starts a round on both routes; any other
@@ -144,8 +145,8 @@ def posts(d):
     return [c["url"].split("/repos/o/r", 1)[1] for c in calls(d) if c["m"] == "POST"]
 
 
-def gh_eval(text, ctx):
-    """A GitHub expression of the forms these jobs use, evaluated against ctx."""
+def gh_eval(text, ctx, status="success"):
+    """A GitHub expression of the forms these jobs use, evaluated against ctx. LOCAL: status is the job's so far."""
     def look(path):
         v = ctx
         for part in path.split("."):
@@ -163,9 +164,9 @@ def gh_eval(text, ctx):
         elif k in ("==", "!=", "(", ")", ","): out.append(f" {k} ")
         elif k in ("true", "false"): out.append(k.title())  # LOCAL: a literal, not a property
         elif k.startswith("'"): out.append(repr(k[1:-1]))
-        elif nxt == "(" and k in ("always", "cancelled", "contains", "startsWith"): out.append(f"F_{k}")
+        elif nxt == "(" and k in ("always", "cancelled", "failure", "contains", "startsWith"): out.append(f"F_{k}")
         else: out.append(repr(look(k)))
-    return eval("".join(out), {"F_always": lambda: True, "F_cancelled": lambda: False,
+    return eval("".join(out), {"F_always": lambda: True, "F_cancelled": lambda: status == "cancelled", "F_failure": lambda: status == "failure",
                                "F_contains": lambda a, b: b in a, "F_startsWith": lambda a, b: str(a).startswith(b)})
 
 
@@ -538,6 +539,66 @@ for what, gate, decision, code, want, posted in (
     said = ("::error::Code Review: cannot post the commit status" in out, "outcome=gate-pending" in out)
     check(rc == want and sent == [f"/statuses/{H}"] * posted and said == (want == 6, gate == "status" and decision != 0 and want == 0),
           f"I1 {what}: exit {want}, {'one POST' if posted else 'no POST'}", f"({rc} {sent} {out[-300:]!r})")
+
+# LOCAL: a job that stopped before its gate step posts pending itself.
+RJ = "\n" + job(SRC, "review")
+STOPPED = "Post a pending status when the job stopped before its gate"
+STEPS = re.findall(r"\n      - (?:name|uses): ([^\n]+)", RJ)
+def step_if(name):
+    st = once(r"\n      - name: " + re.escape(name) + r"\n(.*?)(?=\n      - (?:name|uses): |\Z)", RJ, f"the step '{name}'")
+    m = re.search(r"(?:^|\n)        if: >-\n((?:          [^\n]*(?:\n|$))+)", st) or re.search(r"(?:^|\n)        if: ([^\n]+)", st)
+    return st, " ".join(m.group(1).split())
+GST, GIF = step_if(GATE)
+_, SIF = step_if(STOPPED)
+check(re.match(r"        id: gate\b", GST) is not None and STEPS.index(GATE) < STEPS.index(STOPPED), "I2 the step is after the gate step, whose id is gate", STEPS)
+SRUN = step_run(RJ, STOPPED)
+
+
+def ended(job_status, gate, approved="", mode="status", code=201, decision=0, forge="github"):
+    """The end of the review job: the gate step's trap when that step ran, then the new step when its condition holds."""
+    env = {"FORGE": forge, "REVIEW_GATE": mode, "GH_API_TOKEN": "t", "EVENT_SHA": H, "REPO_API": "https://api.github.com/repos/o/r", "CR_STATUS_SH": CRS}
+    ctx = {"env": env, "steps": {"gate": {"outcome": gate}, "guard": {"outputs": {"approved": approved}}}}
+    with tempfile.TemporaryDirectory() as d:
+        stub = curl_stub(d, [["POST", r"/statuses/" + H + "$", code, {}]])
+        rc, out = 0, ""
+        if gate != "skipped":
+            bash("set -euo pipefail\n" + CRS + TRAPS[0] + f"\nexit {decision}\n", {**env, "STUB_DIR": d}, stub)
+        if gh_eval(SIF, ctx, job_status):
+            rc, out = bash("set -e\n" + SRUN, {**env, "STUB_DIR": d}, stub)
+        sent = posts(d)
+    return rc, sent, out
+
+
+ONE = [f"/statuses/{H}"]
+for what, args, want in (
+        ("an earlier step failed", ("failure", "skipped"), ONE),
+        ("an earlier step was cancelled", ("cancelled", "skipped"), ONE),
+        ("an earlier step failed, REVIEW_GATE unset", ("failure", "skipped", "", ""), []),
+        ("an earlier step was cancelled, REVIEW_GATE unset", ("cancelled", "skipped", "", ""), []),
+        ("an earlier step failed on a head the guard found approved", ("failure", "skipped", "true"), []),
+        ("an earlier step failed, the POST answers 500", ("failure", "skipped", "", "status", 500), ONE),
+        ("the gate passed", ("success", "success"), ONE),
+        ("the gate passed, a later step failed", ("failure", "success"), ONE),
+        ("the gate refused", ("success", "success", "", "status", 201, 3), ONE),
+        ("the gate could not post", ("failure", "failure", "", "status", 500, 3), ONE),
+        ("the gate passed, REVIEW_GATE unset", ("success", "success", "", ""), []),
+        ("the gate refused, REVIEW_GATE unset", ("failure", "failure", "", "", 201, 3), []),
+        ("Gitea, an earlier step failed", ("failure", "skipped", "", "status", 201, 0, "gitea"), [])):
+    rc, sent, out = ended(*args)
+    check(rc == 0 and sent == want and ("::warning::" in out) == (len(args) > 4 and args[1] == "skipped" and args[4] == 500),
+          f"I3 {what}: {'one POST' if want else 'no POST'} in the job", f"({rc} {sent} {out[-300:]!r})")
+with tempfile.TemporaryDirectory() as d:
+    rc, out = bash("cr_status() { printf '%s|%s\\n' \"$1\" \"$3\"; }\n" + SRUN.replace('eval "$CR_STATUS_SH"\n', ""), {"EVENT_SHA": H}, d)
+check(out == f"pending|{H}\n", "I4 the status is pending, on the event's head", f"({rc} {out!r})")
+# The guard's three skip=reviewed ends: approved=true only for a standing approval.
+SAID = re.findall(r"\n( *echo \"skip=reviewed\" >> \"\$GITHUB_OUTPUT\"\n.*?)\n *exit 0\n", guard, re.S)
+HAJ = textwrap.dedent(once(r"\n  HEAD_APPROVAL_JQ: \|\n((?:    [^\n]*\n|\n)+)", SRC, "HEAD_APPROVAL_JQ"))
+check(len(SAID) == 3 and all("approved=true" in x for x in SAID) and guard.count("approved=true") == 3, "I5 each skip=reviewed end of the guard can say approved", SAID)
+for what, mine, want in (("a standing approval", [{"state": "APPROVED", "body": ""}], True), ("a dismissed approval, so none", [], False)):
+    with tempfile.TemporaryDirectory() as d:
+        rc, out = bash("set -euo pipefail\n" + "".join(x for x in SAID if "HEAD_APPROVAL_JQ" in x) + "\ncat \"$GITHUB_OUTPUT\"\n",
+                       {"GITHUB_OUTPUT": d + "/out", "HEAD_APPROVAL_JQ": HAJ, "mine": json.dumps(mine)}, d)
+    check(rc == 0 and "skip=reviewed\n" in out and ("approved=true\n" in out) == want, f"I6 one round per head, {what}: approved is {'said' if want else 'not said'}", f"({rc} {out!r})")
 
 # ---- J ---- LOCAL: a long title and description is cut, not refused --------
 CUT = 32768

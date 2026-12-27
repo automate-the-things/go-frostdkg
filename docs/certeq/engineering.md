@@ -1,9 +1,9 @@
 # CertEq
 
-> **Status: NORMATIVE** · Scope: CertEq in `pkg/dkg` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: CertEq in `pkg/dkg` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
-CertEq (certificate of equality) lets the participants of a DKG confirm that they saw the same session. Each participant signs the transcript with its host key. The coordinator joins the signatures into one certificate, and anyone with the host public keys can verify it.
+CertEq (certificate of equality) lets the participants of a DKG confirm that they saw the same session. Each participant signs the transcript with its host key. The coordinator joins the signatures into one certificate. Anyone with the host public keys, the threshold and the transcript can verify it.
 
 **Requirement:** DKG messages must travel over confidential, authenticated channels, and the coordinator must be trusted.
 
@@ -157,7 +157,7 @@ The CertEq tests are unit tests in `pkg/dkg`. They have no build tag and need no
 | Test file | What it checks |
 |-----------|----------------|
 | `certeq_test.go` | Message length, prefix, padding and index; signing and verification, with their errors; signature order in the certificate; whole flow with Ed25519 and 2, 3, 5 and 10 participants |
-| `certeq_coverage_test.go` | Exact errors; complete certificates with Ed25519, P-256, ristretto255 and Ed448; the message changes with the index, threshold, host keys and transcript |
+| `certeq_coverage_test.go` | Exact errors for a nil signer and an invalid secret key; complete certificates with Ed25519, P-256, ristretto255 and Ed448; the message changes with the index, threshold, host keys and transcript |
 | `signer_test.go` | All five built-in signers: IDs, sizes, wrong messages, corrupted signatures and invalid keys |
 | `frostdkg_full_test.go` | Full protocol with CertEq: all five ciphersuites with 2-of-3; rejected signatures and certificates |
 | `frostdkg_coverage_test.go` | Step 2 errors, including an invalid secret key and a missing signer |

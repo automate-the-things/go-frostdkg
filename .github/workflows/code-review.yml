@@ -6554,6 +6554,7 @@ jobs:
       pull-requests: read
       # v5.14.2: the PR's review runs on its head (the attempt readers).
       actions: read
+      checks: read  # LOCAL: CI Gate on the pull request's head
       statuses: write  # v5.21.0: the commit status Code Review on the queue commit (CR_STATUS_SH)
     env:
       GH_API_TOKEN: ${{ github.token }}
@@ -6739,10 +6740,87 @@ jobs:
           # v5.19.0 (B1, B2): every changed path, counted against the PR's
           # changed_files (cr_paths: not read in full is null, sensitive).
           paths=$(co_all "/pulls/$pr_num/files?") || fail "cannot read the changed files of PR $pr_num"
+          changed=$paths  # LOCAL: the list itself, for the no-review rules below
           eval "$NOT_CODE_SH"; cr_held "$paths" "$(jq -r '.base.sha' <<<"$pr")" "$head" "${hdr[@]}" || fail "cannot split the changed files of PR $pr_num"
           paths=$(jq -c --argjson n "$(jq '.changed_files // -1' <<<"$pr")" "$HEAD_APPROVAL_JQ"'cr_paths($n)' <<<"$paths") ||
             fail "cannot read the changed files of PR $pr_num"
           decided=$(approval_of "$all" "$head" "$author" "$paths") || exit 3
+          # LOCAL: a change the pull request gate passes without a review passes here by the same rules, read on the live
+          # head. A standing change request, an approval or a list not read in full leaves no files, so no exemption.
+          PR_NUM=$pr_num EVENT_SHA=$head files='[]'
+          BASE_SHA=$(jq -r '.base.sha // empty' <<<"$pr") || fail "cannot read the base commit of PR $pr_num"
+          [[ $BASE_SHA =~ ^[0-9a-f]{40}$ ]] || fail "cannot read the base commit of PR $pr_num"
+          if [ "$(jq -r '.state' <<<"$decided")" = NONE ] && [ "$paths" != null ]; then files=$changed; fi
+          exempt=0 nocode=0 rnote=''
+          # LOCAL: the no-review rules: the gate job's lines, kept the same (code-review-v5221-tests.py, part Q).
+          n=$(jq 'length' <<<"$files")
+          if [ "$n" -gt 0 ] && [ "$n" -lt 300 ]; then
+            [ -n "$NON_CODE_PATHS" ] || fail "NON_CODE_PATHS is empty"
+            # v5.21.0 (ruling 2029): a head with no code file ...
+            # (older notes: the version entries in CHANGELOG-code-review.md)
+            if [ -z "${REVIEWED_PATHS:-}" ] || [ -z "${CONFIG_ONLY_EXCLUDE:-}" ]; then fail "REVIEWED_PATHS or CONFIG_ONLY_EXCLUDE is empty"; fi
+            eval "$NOT_CODE_SH"
+            printf '%s\n' "$files" > gate-files.json
+            split=$(cr_split gate-files.json "$(cr_not_code_re "${BASE_SHA:-}" "${hdr[@]}")" \
+                      "$(cr_facts gate-files.json "${BASE_SHA:-}" "${EVENT_SHA:-}" "${hdr[@]}")" \
+                      "$(cr_gen_re "${BASE_SHA:-}" "${EVENT_SHA:-}" "${hdr[@]}")") ||
+              fail "cannot split the changed files into code and not code"
+            if [ "$(jq '.code | length' <<<"$split")" = 0 ]; then
+              nocode=1 rr=0
+              grep -Eiq "$REVIEWED_PATHS|$CONFIG_ONLY_EXCLUDE" <<<"$(jq -r '.not[]' <<<"$split")" || rr=$?
+              [ "$rr" -le 1 ] || fail "REVIEWED_PATHS does not match"
+              [ "$(jq '.hold | length' <<<"$split")" = 0 ] || rr=0
+              if [ "$rr" = 1 ] && get "/pulls/$PR_NUM" | jq -e "($TRUSTED_PR) == true" >/dev/null; then
+                exempt=1
+              fi
+              [ "$rr" = 1 ] || rnote=" (a workflow, release or excluded file needs an allowlisted approval of its head)"
+            fi
+          fi
+          # v5.14.4 (owner decision 12-01): a Dependabot dependency update ...
+          # (older notes: the version entries in CHANGELOG-code-review.md)
+          deps=0
+          if [ "$exempt" = 0 ] && [ -n "${DEPENDENCY_UPDATE:-}" ] && [ -n "${DEPENDENCY_BOT:-}" ] && [ "$n" -gt 0 ] && [ "$n" -lt 300 ] &&
+             [ "$(jq -r '.user.login // empty' <<<"$pr")" = "$DEPENDENCY_BOT" ]; then
+            # Every commit of the PR, all pages (GitHub lists at most 250); unread or more: null, a normal review.
+            commits='[]' page=1
+            while [ "$page" -le 3 ]; do
+              got=$(get "/pulls/$PR_NUM/commits?per_page=100&page=$page") || { commits=null; break; }
+              n_c=$(jq 'if type == "array" then length else error("not a list") end' <<<"$got" 2>/dev/null) || { commits=null; break; }
+              [ "$n_c" -gt 0 ] || break
+              commits=$(printf '%s\n%s\n' "$commits" "$got" | jq -cs '.[0] + .[1]') || { commits=null; break; }
+              [ "$n_c" -eq 100 ] || break
+              page=$((page + 1))
+            done
+            # Three full pages: more than GitHub lists, so the list is not all of them.
+            [ "$page" -le 3 ] || commits=null
+            if printf '%s\n%s\n%s\n' "$pr" "$files" "$commits" |
+                 jq -se "{pr: .[0], files: .[1], commits: .[2]} | ($DEPENDENCY_UPDATE) == true" >/dev/null; then
+              exempt=1 deps=1
+            fi
+          fi
+          # LOCAL: end of the no-review rules.
+          if [ "$exempt" = 1 ]; then
+            if [ -z "$config" ] && [ "$FORGE" = github ]; then
+              ci=$(get "/commits/$EVENT_SHA/check-runs?check_name=CI%20Gate&filter=latest&per_page=100" |
+                   jq -r '[.check_runs[]? | select(.name == "CI Gate" and .app.slug? == "github-actions")] | max_by(.id)
+                          | if . == null then "none" elif .status != "completed" then "pending"
+                            elif .conclusion == "success" then "success" else "failure" end') || fail "cannot read CI Gate on $EVENT_SHA"
+              [ "$ci" = success ] ||
+                fail "[ci-gate] all $n changed files are not code, and CI Gate on $EVENT_SHA is $ci: it passes once CI Gate is green (ruling 2029)"
+            fi
+            # The head, base, draft flag and hold once more, after the reads above.
+            live=$(get "/pulls/$pr_num") || exit 3
+            jq -e --arg h "$head" --arg b "$base" '.state == "open" and .draft == false and .head.sha == $h and .base.ref == $b
+                and (.labels | type == "array" and all(.[]; .name != "needs-owner"))' <<<"$live" >/dev/null ||
+              fail "PR $pr_num was closed, moved, retargeted, made a draft or held while its change was read"
+            if [ "$deps" = 1 ]; then
+              echo "PR $pr_num is a dependency update by $DEPENDENCY_BOT and CI Gate is green on $head; queue commit $QUEUE_SHA passes Code Review (codex)."
+            else
+              echo "All $n changed files of PR $pr_num are not code and CI Gate is green on $head; queue commit $QUEUE_SHA passes Code Review (codex)."
+            fi
+            exit 0
+          fi
+          [ "$nocode" = 0 ] || echo "No code changed in PR $pr_num, but it is from a fork or an untrusted author, or touches a workflow, release or excluded file$rnote, so an allowlisted reviewer must approve $head."
           who=$(jq -r '.who' <<<"$decided") || fail "cannot read the verdict on $head"
           case "$(jq -r '.state' <<<"$decided")" in
             APPROVED) ;;

@@ -31,6 +31,8 @@ Nothing reaches the network and no model runs.
      bytes; a long description does not fail the step, a failed jq does.
   K. LOCAL: needs-owner taken off starts a round on both routes; any other
      label taken off, or needs-owner added, starts none.
+  Q. LOCAL: the merge queue passes, by the gate's own lines, a change the
+     gate passes without a review; anything else needs an approval.
   L. LOCAL: the two no-code approvals of the guard, a trusted head's and a
      dependency update's, wait for CI Gate alike, and on-ci re-runs both.
   W. Wiring: the versions, the changelog, the README rows, Docs Gate, and
@@ -633,6 +635,78 @@ for kind, name in (("deps", "a dependency update"), ("trusted", "a trusted no-co
     check(rc == 1 and outs == "" and f"cannot read CI Gate on {H}" in out, f"L4 {name}, CI Gate cannot be read: the step stops", f"({rc} {outs!r} {out[-300:]!r})")
 rc, outs, cs, left, out = nocode("trusted", None, None, forge="gitea")
 check(rc == 0 and outs == APPROVED["trusted"] and cs == [], "L5 Gitea: a trusted no-code head reads no CI Gate, as before", f"({rc} {outs!r} {len(cs)} {out[-300:]!r})")
+
+# ---- Q ---- LOCAL: the merge queue passes what the gate passes without a review ----
+QUEUE, GATE_RUN = step_run(job(SRC, "queue"), "Require an allowlisted approval of the queued PR's head"), step_run(job(SRC, "gate"), "Require a Codex approval of the head, or a no-review change")
+RULES = r"\n(n=\$\(jq 'length' <<<\"\$files\"\)\n.*?\n  if printf '%s\\n%s\\n%s\\n' \"\$pr\" \"\$files\" \"\$commits\" \|\n.*?\nfi\n)"
+CI_READ = r"\n(  if \[ -z \"\$config\" \] && \[ \"\$FORGE\" = github \]; then\n.*?\n  fi\n)"
+check(once(RULES, QUEUE, "the queue's no-review rules") == once(RULES, GATE_RUN, "the gate's no-review rules"), "Q0 the queue's no-review rules are the gate's lines")
+check(once(CI_READ, QUEUE, "the queue's CI Gate read") == once(CI_READ, GATE_RUN, "the gate's CI Gate read"), "Q0 ... and so is its CI Gate read")
+check("\n      checks: read" in job(SRC, "queue"), "Q0 ... and its token reads checks")
+TOP = once(r"\nenv:\n(.*?)\njobs:\n", SRC, "the workflow env") + "\n"
+ENV = {k: v.replace("''", "'") for k, v in re.findall(r"^  ([A-Z][A-Z0-9_]*): '([^\n]*)'$", TOP, re.M)}
+ENV |= {k: textwrap.dedent(v) for k, v in re.findall(r"^  ([A-Z][A-Z0-9_]*): \|\n((?:    [^\n]*\n|\n)+)", TOP, re.M)}
+QB, QC = "b" * 40, "c" * 40
+MD = {"filename": "docs/guide.md", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}
+GO = {"filename": "pkg/a.go", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}
+MOD = {"filename": "go.mod", "status": "modified", "patch": "@@ -1 +1 @@\n-\tgolang.org/x/net v0.1.0\n+\tgolang.org/x/net v0.2.0"}
+WFL = {"filename": ".github/workflows/release.yml", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}
+
+
+def queued(files, ci=("completed", "success"), author="dev", reviews=(), count=None, labels=(), verified=True, then=None, code=200, fork=False):
+    """The queue step's own lines on a queued pull request: (rc, the log)."""
+    bot = author == BOT
+    who = {"login": author, "id": 49699333 if bot else 5, "type": "Bot" if bot else "User"}
+    pr = {"number": 7, "state": "open", "draft": False, "user": who, "labels": [{"name": x} for x in labels], "changed_files": len(files) if count is None else count,
+          "commits": 1, "head": {"sha": H, "repo": {"full_name": "f/r" if fork else "o/r"}}, "base": {"sha": QB, "ref": "main", "repo": {"full_name": "o/r"}}}
+    commit = {"author": who, "committer": {"login": "web-flow", "id": 19864447},
+              "commit": {"committer": {"email": "noreply@github.com"}, "verification": {"verified": verified, "reason": "valid" if verified else "unsigned"}}}
+    runs = [{"id": 1, "name": "CI Gate", "status": ci[0], "conclusion": ci[1], "app": {"slug": "github-actions"}}] if ci else []
+    tree = {"truncated": False, "tree": [{"path": f["filename"], "mode": "100644", "type": "blob", "sha": "d" * 40} for f in files]}
+    with tempfile.TemporaryDirectory() as d:
+        stub = curl_stub(d, [["GET", rf"/commits/{H}/check-runs\?check_name=CI%20Gate&", code, {"check_runs": runs}],
+                             ["GET", r"/pulls/7/files\?.*page=1$", 200, files], ["GET", r"/pulls/7/reviews\?.*page=1$", 200, list(reviews)],
+                             ["GET", r"/pulls/7/commits\?.*page=1$", 200, [commit]], ["GET", r"/(pulls/7/(files|reviews|commits)|issues/7/timeline)\?", 200, []],
+                             ["GET", r"/git/trees/", 200, tree], ["GET", r"/pulls/7$", 200, pr], ["GET", r"/actions/runs/9$", 200, {"workflow_id": 3}],
+                             ["GET", r"/actions/workflows/3/runs\?", 200, {"total_count": 0, "workflow_runs": []}]])
+        if then:  # the live pull request, once CI Gate was read
+            c = pathlib.Path(stub, "curl")
+            c.write_text(c.read_text().replace('st, body = 404, "{}"', 'st, body = 404, "{}"\nif "check_name=CI" in url: open(f"{d}/read", "w").close()')
+                         .replace("if out: open(out", f"if url.endswith('/pulls/7') and os.path.exists(f'{{d}}/read'): body = json.dumps({{**json.loads(body), **json.loads({json.dumps(json.dumps(then))})}})\nif out: open(out", 1))
+        p = subprocess.run(["bash", "-c", QUEUE], capture_output=True, text=True, timeout=120, check=False, cwd=d, env={
+            **ENV, "PATH": f"{stub}:{os.environ['PATH']}", "HOME": d, "STUB_DIR": d, "FORGE": "github", "REPO_API": "https://api.github.com/repos/o/r", "GH_API_TOKEN": "t",
+            "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "9", "REVIEWER": "rev[bot]", "REVIEW_APPROVERS": "rev[bot],lead", "TENANT_APPROVER_ID": "77", "TRUSTED_AUTHORS": "^dev$",
+            "CR_DEFAULT_BRANCH": "main", "QUEUE_REF": f"refs/heads/gh-readonly-queue/main/pr-7-{QB}", "QUEUE_BASE": "refs/heads/main", "QUEUE_SHA": QC})
+        return p.returncode, p.stdout + p.stderr
+
+
+def said(who, state, body="x"):
+    return {"id": 1, "user": {"login": who, "id": 8, "type": "User"}, "state": state, "commit_id": H, "body": body, "submitted_at": "2026-01-01T00:00:00Z"}
+
+
+for what, want, msg, args in (
+        ("documents only, CI Gate green", 0, "are not code and CI Gate is green", {}),
+        ("... CI Gate pending", 3, "[ci-gate]", {"ci": ("in_progress", None)}),
+        ("... CI Gate failed", 3, "[ci-gate]", {"ci": ("completed", "failure")}),
+        ("... CI Gate missing", 3, "[ci-gate]", {"ci": None}),
+        ("... CI Gate cannot be read", 3, "HTTP 500", {"code": 500}),
+        ("... a standing change request", 3, "requested changes on", {"reviews": [said("lead", "CHANGES_REQUESTED")]}),
+        ("... an untrusted author", 3, "no rev[bot] approval", {"author": "someone"}),
+        ("... a fork", 3, "no rev[bot] approval", {"fork": True}),
+        ("... needs-owner", 3, "on hold", {"labels": ["needs-owner"]}),
+        ("... the files not read in full", 3, "not read in full", {"count": 2, "reviews": [said("lead", "APPROVED")]}),
+        ("... the files not read in full, no approval", 3, "no rev[bot] approval", {"count": 2}),
+        ("... the head moved during the reads", 3, "was closed, moved", {"then": {"head": {"sha": QC}}}),
+        ("... needs-owner put on during the reads", 3, "was closed, moved", {"then": {"labels": [{"name": "needs-owner"}]}}),
+        ("one code file, no approval", 3, "no rev[bot] approval", {"files": [MD, GO]}),
+        ("one code file, an allowlisted approval", 0, "lead approved", {"files": [MD, GO], "reviews": [said("lead", "APPROVED")]}),
+        ("a release workflow, no approval", 3, "no rev[bot] approval", {"files": [MD, WFL]}),
+        ("a dependency update, CI Gate green", 0, "is a dependency update by", {"files": [MOD], "author": BOT}),
+        ("... CI Gate failed", 3, "[ci-gate]", {"files": [MOD], "author": BOT, "ci": ("completed", "failure")}),
+        ("... a commit that is not verified", 3, "no rev[bot] approval", {"files": [MOD], "author": BOT, "verified": False}),
+        ("... with a code file", 3, "no rev[bot] approval", {"files": [MOD, GO], "author": BOT})):
+    rc, out = queued(**{"files": [MD], **args})
+    check(rc == want and msg in out, f"Q1 the queue: {what}: {'passes' if want == 0 else 'fails'}", f"({rc} {out[-500:]!r})")
 
 # ---- W -------------------------------------------------------------------
 ver = lambda name, src: tuple(int(x) for x in once(r"^# " + name + r"-template: v(\d+)\.(\d+)\.(\d+) ", src, f"{name}'s version"))

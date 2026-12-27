@@ -297,9 +297,10 @@ check("S in a head with code, a held file is reviewed as code and listed in hold
 check("S a held head (hold or ci-template-data.json) is held= for the guard, which InfoSec's guard cannot release",
       WF.count('jq -e \'(.hold | length) > 0 or (.not | index(".github/ci-template-data.json")) != null\' <<<"$split" >/dev/null && held=true') == 2
       and 'if [ "${HELD:-}" = true ] || { [ "${SENSITIVE:-}" = true ] && [ "${INFOSEC:-}" != true ]; }; then' in WF)
-check("S the required gate does not exempt a held head", WF.count('[ "$(jq \'.hold | length\' <<<"$split")" = 0 ] || rr=0') == 2)
+check("S the required gate does not exempt a held head", WF.count('[ "$(jq \'.hold | length\' <<<"$split")" = 0 ] || rr=0') == 3)  # LOCAL: the queue step is the third
+# LOCAL: one more of each than the template, here and in R2 B below: the queue step reads the no-review rules too.
 check("S every cr_split call passes cr_facts of the base and the head",
-      WF.count('split=$(cr_split ') == 5 and WF.count('"$(cr_facts ') == 6
+      WF.count('split=$(cr_split ') == 6 and WF.count('"$(cr_facts ') == 7
       and WF.count('"$(cr_facts cr-held.json "$b" "$h" "$@")"') == 1 and WF.count('cr_facts "$WORK/tier-all.json" "${BASE_SHA:-}" "${EVENT_SHA:-}"') == 1
       and 'cr_facts "$W/files.json" "$base_sha" "$EVENT_SHA"' in CLL)
 
@@ -387,7 +388,7 @@ for bad, why in (([{"pattern": "api/.+\\.pb\\.go", "check": "proto regen"}], "un
                  ([{"pattern": "^api/.+\\.pb\\.go$", "check": "x&y=1"}], "a check name outside the charset"), ({"x": 1}, "not a list")):
     v = one("api/v1/x.pb.go", gen=bad, checks=OK)
     check(f"R2 B a malformed entry ({why}): the generated file is code", v == "code", v)
-check("R2 B every cr_split call passes cr_gen_re of the base and the head", WF.count('"$(cr_gen_re "${BASE_SHA:-}" "${EVENT_SHA:-}" ') == 5)
+check("R2 B every cr_split call passes cr_gen_re of the base and the head", WF.count('"$(cr_gen_re "${BASE_SHA:-}" "${EVENT_SHA:-}" ') == 6)
 check("R2 B the generated patterns are off NON_CODE_PATHS", not re.search(NON_CODE_PATHS, "api/x.pb.go") and not re.search(NON_CODE_PATHS, "dist/a.js")
       and not re.search(NON_CODE_PATHS, "web/a.js.map"))
 

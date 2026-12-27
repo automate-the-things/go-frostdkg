@@ -1,6 +1,6 @@
 # Getting started with frostdkg
 
-> **Status: NORMATIVE** · Scope: using the `frostdkg` command · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: using the `frostdkg` command · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Distributed key generation (DKG) lets a group create a shared signing key
@@ -141,10 +141,11 @@ See [verify](cli.md#verify) for the format. Never share the `secret_share` value
 | Message | What to do |
 |---------|------------|
 | `DKG is not implemented for this transport` | Expected. There is no setting that avoids it |
-| `TLS is required for network transports` | Pass `--tls-cert` and `--tls-key`. Every protocol needs this, unless you use `--insecure` for a test |
+| `TLS is required for network transports` | Pass `--tls-cert` and `--tls-key`. Every protocol needs this, unless you use `--insecure` for a test. `quic` needs the files even then |
 | `certificate signed by unknown authority` | Pass the coordinator's certificate with `--tls-ca` |
 | `connection refused` | Check that the coordinator is running and the address is right |
 | `context deadline exceeded` | The timeout passed. Check the address, protocol and TLS files. With `grpc` and `unix`, a refused connection or a TLS problem also shows up this way |
+| `timeout: no recent network activity` | Over `quic`, nothing answered. Check that the coordinator is running and the address is right |
 | `session full` | Over `http`, the session has all its participants. Restart the coordinator to run again |
 | `participant ID ... exceeds number of host public keys` | `--id` cannot be higher than `--threshold` |
 | `--hostpubkeys parsing not yet implemented` | Leave out `--hostpubkeys` |

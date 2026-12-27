@@ -1,6 +1,6 @@
 # Architecture Overview
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 > As-built structure of go-frostdkg: the CLI, `pkg/dkg` and `pkg/transport`.
 
 go-frostdkg is a Go implementation of FROST distributed key generation (DKG),
@@ -64,14 +64,14 @@ pair and knows the host public keys of all participants.
 |---|---|---|
 | 1 | `FROSTDKGFullParticipantStep1` | Creates a random polynomial, its VSS commitment and a Schnorr proof of possession. Applies share encryption. |
 | 2 | `FROSTDKGFullCoordinatorStep1` | Checks commitments and proofs, then combines the messages. |
-| 3 | `FROSTDKGFullParticipantStep2` | Checks commitments and proofs, decrypts and sums the shares, checks the sum against the commitments, and signs the transcript. |
+| 3 | `FROSTDKGFullParticipantStep2` | Decrypts the shares, checks commitments and proofs, sums the shares, checks the sum against the commitments, and signs the transcript. |
 | 4 | `FROSTDKGFullCoordinatorFinalize` | Collects the signatures into a certificate and verifies it. |
 | 5 | `FROSTDKGFullParticipantFinalize` | Verifies every participant's signature and releases the output. |
 
 Steps 3 to 5 include CertEq. Each participant signs the same transcript with its
 host key: the commitments, the threshold, the participant count and the host
-public keys. CertEq uses signatures. It is not a zero-knowledge proof. See
-[CertEq](certeq/engineering.md).
+public keys. Each signature also covers the signer's own index. CertEq uses
+signatures. It is not a zero-knowledge proof. See [CertEq](certeq/engineering.md).
 
 The `*WithHostKey` variants take a `dkg.HostKey` in place of raw key bytes. See
 [Host keys](host-keys/engineering.md).
@@ -131,7 +131,7 @@ coordinator must be trusted.
 | gRPC | TLS 1.3 when both a certificate and a key are configured, otherwise plaintext |
 | HTTP | TLS 1.3 when both a certificate and a key are configured, otherwise plaintext |
 | QUIC | TLS 1.3, always required |
-| Unix socket | No TLS. `NewUnixServer` sets file mode `0600`; the CLI does not |
+| Unix socket | `NewUnixServer`: no TLS, file mode `0600`. The CLI: as gRPC, and it does not set the file mode |
 | libp2p | Noise or libp2p TLS, always encrypted |
 
 The other transports are not covered by this table. Mutual TLS is optional. See
@@ -170,5 +170,6 @@ frostdkg participant --protocol grpc --coordinator localhost:9000 \
 
 These commands do not generate a key. The coordinator waits up to `--timeout`
 (default 300 seconds) for all participants, and exits with an error if they do
-not connect. After that it runs until you stop it. The participant exits with a `DKG execution failed`
-error and writes no share file. See the [CLI reference](dkg/cli.md).
+not connect. On gRPC they must all be connected at the same time. Once they have
+connected, the coordinator runs until you stop it. The participant exits with a `DKG execution failed` error
+and writes no share file. See the [CLI reference](dkg/cli.md).

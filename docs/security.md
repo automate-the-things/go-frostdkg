@@ -1,6 +1,6 @@
 # Security Policy
 
-> **Status: NORMATIVE** · Scope: go-frostdkg · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: go-frostdkg · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## Supported Versions
@@ -80,10 +80,10 @@ The CertEq message is:
 
 | Transport | Encryption | Notes |
 |---|---|---|
-| gRPC, HTTP | TLS 1.3 when both a certificate and a key are configured, otherwise none | |
+| gRPC, HTTP | TLS 1.3 when configured, otherwise none | A server uses TLS when both a certificate and a key are set. A client uses TLS when a certificate or a CA file is set. |
 | QUIC | TLS 1.3, always | Configuration without TLS is rejected |
 | libp2p | Noise or libp2p TLS, always | Ties each participant index to its peer ID. Any peer may join until the session is full. |
-| Unix socket | None | `NewUnixServer` sets the socket's mode to `0600`. The CLI does not set it, so protect the socket's directory. |
+| Unix socket | None | A server from `NewUnixServer` sets the socket's mode to `0600` when it starts. The CLI does not use that server and does not set the mode, so protect the socket's directory. |
 
 - The TLS helpers set TLS 1.3 as both minimum and maximum version. Go selects the
   cipher suite.
@@ -99,7 +99,7 @@ When you deploy a coordinator:
 2. Do not use `--insecure` outside local testing.
 3. Restrict network access to the expected participants.
 4. Put rate limiting in front of the coordinator. Only libp2p has a bandwidth
-   limiter, and it is off unless you enable it.
+   limiter, and it has no limit unless you set one.
 
 ## Key Material
 
@@ -153,7 +153,7 @@ wipe the original. `secmem.NewSecretBytes` wipes the slice it is given.
 - `SoftwareHostKey.SecretKey()` returns plain bytes so that a key can be saved.
   Wipe them with `dkg.ZeroBytes` after use.
 - `SecretPackage` and `SecureScalar` hold plain bytes. They are exported, but
-  nothing in this repository uses them.
+  only tests in this repository use them.
 - Share refresh and repair functions use plain scalars and packages. The caller
   must protect them in memory and in transit.
 - The CLI handles hex-encoded shares as strings, which cannot be wiped reliably.
@@ -198,6 +198,9 @@ state1, msg1, err := dkg.FROSTDKGFullParticipantStep1WithHostKey(
 
 ## Known Vulnerabilities
 
+This section covers the entries in the `govulncheck` allowlist, which have no fixed
+version. `make vulncheck` lists every finding and fails on any other one.
+
 ### GO-2024-3218: Content Censorship via Kademlia DHT
 
 - **Package**: `github.com/libp2p/go-libp2p-kad-dht` (version in [go.mod](../go.mod))
@@ -207,6 +210,16 @@ state1, msg1, err := dkg.FROSTDKGFullParticipantStep1WithHostKey(
 - **Mitigation**: connect to peers directly, or use gRPC, HTTP or QUIC. The DHT
   runs only if you configure the discovery service. The CLI does not start it.
 - **Details**: <https://pkg.go.dev/vuln/GO-2024-3218>
+
+### GO-2026-4479: pion/dtls
+
+- **Package**: `github.com/pion/dtls/v2` (version in [go.mod](../go.mod)), an
+  indirect dependency.
+- **Affects**: go-libp2p's WebRTC transport, which the libp2p transport includes.
+  `pkg/dkg` does not use it.
+- **Fix**: no fixed version of the `v2` module exists.
+- **Mitigation**: use gRPC, HTTP or QUIC.
+- **Details**: <https://pkg.go.dev/vuln/GO-2026-4479>
 
 ## Security Checks
 

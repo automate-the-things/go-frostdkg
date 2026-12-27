@@ -523,7 +523,7 @@ Refresh:
 |-------|---------|
 | `ErrInvalidThreshold` | `minSigners` is below 2, above `maxSigners`, or different from the original threshold |
 | `ErrInvalidShare` | `RefreshShare` got a share that does not match its commitment |
-| `*FaultyParticipantError` | A package or identifier is wrong or missing, or a share is invalid. `ParticipantIndex` holds the identifier, which starts at 1. It is 0 when the number of packages or identifiers is wrong, or when `RefreshDKGPart1` gets identifier 0. |
+| `*FaultyParticipantError` | A package or identifier is wrong or missing, or a share is invalid. `ParticipantIndex` holds the identifier, which starts at 1. It is 0 when the number of packages or identifiers is wrong, or when the identifier at fault is 0. It then does not point to a participant. |
 | `ErrInvalidParticipantIndex` | `ComputeRefreshingShares`, `RefreshShare` or `RefreshDKGShares` got identifier 0 |
 
 Repair:

@@ -42,7 +42,7 @@ Inputs with the same meaning everywhere:
 | `hostPubkeys` | Host public keys of all participants, in index order. Every participant passes the same list. |
 | `msgs`, `msgs2` | One message from each participant, in index order |
 
-In the error columns, "go-frost errors" means errors from go-frost's group or ciphersuite code, such as a failed decode. An error name with a `*` is a [type](#error-types): match it with `errors.As`. Match the others with `errors.Is`.
+In the error columns, "go-frost errors" means errors from go-frost's group, ciphersuite or `secmem` code, such as a failed decode. An error name with a `*` is a [type](#error-types): match it with `errors.As`. Match the others with `errors.Is`.
 
 ## Setup and ciphersuites
 
@@ -91,7 +91,7 @@ func FROSTDKGFullParticipantFinalizeWithHostKey(state2 *FROSTDKGFullParticipantS
 | Function | Does | Caller supplies | Errors |
 |----------|------|-----------------|--------|
 | `FROSTDKGFullParticipantStep1` | Creates the commitment, proof and encrypted shares | Host key, host public keys, `random` | `ErrUnknownCiphersuite`, and those of [`FROSTDKGEncParticipantRound1`](#encrypted-protocol-participant) |
-| `FROSTDKGFullParticipantStep2` | Decrypts and checks the shares, then signs the session | Own state 1, the coordinator's first message | Those of [`FROSTDKGEncParticipantRound2`](#encrypted-protocol-participant) and [`CertEqParticipantStep`](#certeq) |
+| `FROSTDKGFullParticipantStep2` | Decrypts and checks the shares, then signs the session | Own state 1, the coordinator's first message | Those of [`FROSTDKGEncParticipantRound2`](#encrypted-protocol-participant) and [`CertEqParticipantStep`](#certeq), and go-frost errors |
 | `FROSTDKGFullParticipantFinalize` | Verifies the certificate and returns the output | Own state 2, the coordinator's second message, host public keys | `*CertificateLengthError`, `*InvalidSignatureError` |
 | `FROSTDKGFullParticipantStep1WithHostKey` | Step 1 with a `HostKey` | As step 1, with `hostKey` | Those of [`FROSTDKGEncParticipantRound1WithHostKey`](#encrypted-protocol-participant) |
 | `FROSTDKGFullParticipantStep2WithHostKey` | Step 2 with a `HostKey` | As step 2 | Those of [`FROSTDKGEncParticipantRound2WithHostKey`](#encrypted-protocol-participant), and errors from `HostKey.Sign`, unchanged |
@@ -266,7 +266,7 @@ func RefreshShare(refreshingShare RefreshingShare, currentKeyPackage *frost.KeyP
 | `RefreshDKGPart2` | Creates one secret package per other participant | Own round 1 secret, round 1 packages of the others, keyed by sender | `*FaultyParticipantError` (package count or commitment length) |
 | `RefreshDKGShares` | Returns the new key package and public key package | Own round 2 secret, both rounds' packages from the others, the old packages | `ErrInvalidThreshold`, `ErrInvalidParticipantIndex`, `*FaultyParticipantError` (wrong count, missing package, invalid share, unknown identifier, or own new share does not match its public share) |
 | `ComputeRefreshingShares` | Dealer: creates the refreshing shares and the new public key package | Current public key package, unchanged threshold, identifiers of the remaining participants | `ErrInvalidThreshold`, `ErrInvalidParticipantIndex` (identifier 0), `*FaultyParticipantError` (wrong count, duplicate or unknown identifier), `ErrInvalidSeed`, random source errors |
-| `RefreshShare` | Participant: applies the dealer's share | Own refreshing share, current key package | `ErrInvalidParticipantIndex` (identifier 0), `ErrInvalidShare`, `ErrInvalidThreshold` |
+| `RefreshShare` | Participant: applies the dealer's share. Changes only `SecretShare`. Take the new verifying shares from the dealer's new `PublicKeyPackage`. | Own refreshing share, current key package | `ErrInvalidParticipantIndex` (identifier 0), `ErrInvalidShare`, `ErrInvalidThreshold` |
 
 | Type | Fields |
 |------|--------|
@@ -362,6 +362,8 @@ A nil `rng` means `crypto/rand`. In production, use the functions without `WithR
 | `(*SoftwareHostKey) Zeroize()` | Destroys the secret key | None |
 | `(*SoftwareHostKeyGenerator) GenerateHostKey() (HostKey, error)` | As `GenerateSoftwareHostKey` | As `GenerateSoftwareHostKey` |
 | `(*SoftwareHostKeyGenerator) LoadHostKey(secretKey []byte) (HostKey, error)` | As `NewSoftwareHostKey` | As `NewSoftwareHostKey` |
+
+The generator methods use the generator's `rng`. Check `err`, not whether the returned `HostKey` is nil.
 
 ## Signers
 
@@ -464,8 +466,8 @@ State types with a `Zeroize()` method:
 |------|------|
 | `FROSTDKGParticipantState`, `FROSTDKGEncParticipantState`, `FROSTDKGFullParticipantState1` | Clear the secrets of the round |
 | `FROSTDKGEncParticipantStateHK`, `FROSTDKGFullParticipantStateHK1` | Do not destroy the `HostKey`. You own it. |
-| `FROSTDKGFullParticipantState2`, `FROSTDKGFullParticipantStateHK2` | Also clear the output that finalize returned. Call it when you no longer need the output. |
-| `FROSTDKGFullCoordinatorState`, `FROSTDKGFullCoordinatorStateHK` | Also clear the output and `FROSTDKGFullCoordinatorMsg1.EncShares`. Send that message first. |
+| `FROSTDKGFullParticipantState2`, `FROSTDKGFullParticipantStateHK2` | Also drop the references in the output that finalize returned, without overwriting the secret share. When you no longer need the output, call its `ZeroizeWithGroup` first, then this. `FROSTDKGFullParticipantStateHK2` does not destroy the `HostKey`. You own it. |
+| `FROSTDKGFullCoordinatorState`, `FROSTDKGFullCoordinatorStateHK` | Also drop the references in the output that finalize returned, and zero `FROSTDKGFullCoordinatorMsg1.EncShares`. Send that message, and finish with the output, first. |
 
 For `FROSTDKGOutput`, `SoftwareHostKey`, `Polynomial` and `VSS`, see their sections.
 
@@ -526,7 +528,7 @@ Each type has an `Error() string` method with a pointer receiver.
 | `FaultyCoordinatorError` | `Reason string` | `dkg: coordinator is faulty: %s` | None |
 | `UnknownFaultyPartyError` (reserved) | `InvestigationData *ParticipantInvestigationData`, `Reason string` | `dkg: unknown faulty party: %s` | None |
 
-In the refresh functions, `ParticipantIndex` holds the go-frost identifier, which starts at 1. For a wrong count, or identifier 0 in `RefreshDKGPart1`, it is 0 and does not point to a participant. Read `Reason`.
+In the refresh functions, `ParticipantIndex` holds the go-frost identifier, which starts at 1. For a wrong count, or when the identifier at fault is 0, it is 0 and does not point to a participant. Read `Reason`.
 
 ```go
 func NewFaultyParticipantError(index int, reason string) *FaultyParticipantError

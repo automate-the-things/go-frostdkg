@@ -96,11 +96,38 @@ type Participant interface {
 
 While gRPC, Unix sockets and QUIC wait for session info, `RunDKG` can also return `ErrSessionTimeout`, `ErrUnexpectedMessage`, a `SerializerError` (for example, when the two sides use different codecs) or a connection or stream error. On QUIC, an error message from the server becomes `ErrUnexpectedMessage`.
 
-The fields of `DKGParams` and `DKGResult` are in [Interfaces](engineering.md#interfaces).
+### Parameters and results
+
+These are the main fields of `DKGParams` and `DKGResult`. For `HostPubkeys` and `Random`, see [Interfaces](engineering.md#interfaces).
+
+| Struct | Field | Meaning |
+|---|---|---|
+| `DKGParams` | `HostSeckey *secmem.SecretBytes` | Host secret key, 32 bytes |
+| | `Threshold int` | Signing threshold, from 1 to the number of host public keys |
+| | `ParticipantIdx int` | Zero-based index of this participant in `HostPubkeys` |
+| `DKGResult` | `SecretShare *secmem.SecretBytes` | Secret share of this participant |
+| | `ThresholdPubkey []byte` | Threshold public key |
+| | `PublicShares [][]byte` | Public share of each participant, in index order |
+| | `RecoveryData []byte` | Serialized data to recover the DKG output |
+
+| Function or method | What it does |
+|---|---|
+| `SealSecret(secret []byte) *secmem.SecretBytes` | Seals a copy of `secret`. It does not clear the original. Returns nil for empty input |
+| `(*DKGParams).Zeroize()` | Destroys `HostSeckey` and `Random` and sets them to nil |
+| `(*DKGResult).Zeroize()` | Destroys `SecretShare` and sets it to nil |
 
 ### Constructors
 
-Each one returns a pointer to its type and an error. `cfg` is a `*transport.Config`, `session` is a `*transport.SessionConfig`, and `host` is a `*libp2p.HostConfig`.
+| Package | Coordinator types | Participant types |
+|---|---|---|
+| `grpc` | `GRPCServer`, `UnixServer` | `GRPCClient`, `UnixClient` |
+| `quic` | `QUICServer` | `QUICClient` |
+| `http` | `HTTPServer` | `HTTPClient` |
+| `libp2p` | `P2PCoordinator` | `P2PParticipant` |
+| `mcp` | `MCPServer` | `MCPClient` |
+| `memory` (tests only) | `MemoryCoordinator` | `MemoryParticipant` |
+
+Each constructor returns a pointer to its type and an error. `cfg` is a `*transport.Config`, `session` is a `*transport.SessionConfig`, and `host` is a `*libp2p.HostConfig`.
 
 | Package | Coordinator | Participant |
 |---|---|---|
@@ -113,13 +140,74 @@ Each one returns a pointer to its type and an error. `cfg` is a `*transport.Conf
 
 | Constructor error | When |
 |---|---|
-| `ErrInvalidConfig` | A `cfg` or `session` is nil, or a required ID is empty. For an empty session ID, `NewHTTPServer` returns a plain error instead. A nil `host` is allowed and selects the defaults |
-| `ProtocolError` | gRPC, Unix socket, QUIC: `Config.Protocol` is for another transport. MCP: unknown transport type |
-| `ErrInvalidThreshold` | The threshold does not fit the participant count |
+| `ErrInvalidConfig` | A `cfg` or `session` is nil, or a required ID is empty. For an empty session ID, `NewHTTPServer` returns a plain error instead. A nil `host` is allowed and selects the defaults. gRPC, Unix sockets and QUIC generate a session ID if `SessionConfig.SessionID` is empty |
+| `ProtocolError` | gRPC, Unix socket, QUIC: `Config.Protocol` is for another transport. The gRPC constructors also accept `ProtocolUnix`. The HTTP constructors do not check `Protocol`. MCP: unknown transport type |
+| `ErrInvalidThreshold` | The threshold does not fit the participant count. On gRPC, Unix sockets, HTTP and QUIC this is also the error for fewer than one participant |
 | `ErrInvalidParticipantCount` | libp2p, MCP, memory: fewer than one participant |
 | `SerializerError` | gRPC, Unix socket, HTTP, QUIC: unknown `CodecType` |
 | `TLSError` | `NewQUICServer` without a certificate and key: it wraps `ErrTLSRequired`. `NewHTTPClient` and the libp2p constructors: the TLS files do not load |
 | `ErrInvalidAddress` | `NewMCPServer` over HTTP without an address. The libp2p `...FromTransportConfig` functions wrap it in a `ConnectionError` |
+
+### Configuration
+
+For defaults and validation, see [Configuration](engineering.md#configuration).
+
+| Function | Returns |
+|---|---|
+| `NewConfig()` | `*Config` for gRPC with the default values |
+| `NewGRPCConfig(address)`, `NewHTTPConfig(address)`, `NewQUICConfig(address)` | `*Config` with the defaults, this protocol and this address |
+| `NewUnixConfig(socketPath)` | The same for a Unix socket |
+| `NewMemoryConfig(identifier)` | The same for the memory transport. Tests only |
+| `NewTLSConfig(protocol, address, certFile, keyFile, caFile)` | `*Config` with the defaults and these values |
+| `NewSessionConfig(threshold, numParticipants int, ciphersuite string)` | `*SessionConfig` with a timeout of 5 minutes. Does not validate |
+
+| Method | Result |
+|---|---|
+| `Config.HasTLS()` | `true` if any of the three TLS files is set |
+| `Config.IsMutualTLS()` | `true` if all three TLS files are set |
+| `Config.IsServerTLS()` | `true` if the certificate and key are set, but no CA file |
+| `Config.Clone()` | A copy of every field except `Logger`, which is nil in the copy |
+| `Config.String()` | Protocol, address, TLS mode, codec and timeout. No file paths |
+| `SessionConfig.String()` | Threshold, participant count, ciphersuite and timeout |
+
+| Struct | Field | Meaning |
+|---|---|---|
+| `Config` | `TLSCertFile`, `TLSKeyFile`, `TLSCAFile` `string` | Paths of PEM files: certificate, private key and CA certificate |
+| | `Ciphersuite string` | No transport reads it. The coordinator uses `SessionConfig.Ciphersuite` |
+| | `KeepAlive bool` | Turns on keepalive in `GRPCServer` and `GRPCClient`. The other transports do not read it |
+| | `KeepAliveInterval time.Duration` | Keepalive interval for `GRPCServer`, `GRPCClient` and QUIC. 0 or less means 30 seconds. QUIC uses it whatever the value of `KeepAlive` |
+| | `Logger Logger` | Used by `GRPCServer` and `HTTPServer`. nil logs nothing |
+| `SessionConfig` | `Threshold int` | Signing threshold |
+| | `NumParticipants int` | Number of participants |
+| | `Ciphersuite string` | Ciphersuite ID. Sent in the session info |
+| | `AllowPartialSessions bool` | No transport reads it |
+
+| Constant | Value |
+|---|---|
+| `DefaultTimeout` | 30 s |
+| `DefaultMaxMessageSize` | 1 MiB |
+| `DefaultKeepAliveInterval` | 30 s |
+| `DefaultCodec` | `json` |
+| `DefaultSessionTimeout` | 5 min |
+| `SecretKeySize`, `PublicKeySize` | 32 bytes each |
+
+| `Protocol` constant | Value | Transport |
+|---|---|---|
+| `ProtocolGRPC` | `grpc` | gRPC |
+| `ProtocolHTTP` | `http` | HTTP |
+| `ProtocolQUIC` | `quic` | QUIC |
+| `ProtocolLibp2p` | `libp2p` | libp2p |
+| `ProtocolMCP` | `mcp` | MCP |
+| `ProtocolUnix` | `unix` | gRPC over a Unix socket |
+| `ProtocolMemory` | `memory` | In-process. Tests only |
+
+### Logging
+
+| Type | What it does |
+|---|---|
+| `Logger` | Interface with `Info`, `Debug` and `Error`, each `(format string, args ...interface{})` |
+| `NopLogger` | Discards every message |
+| `StdoutLogger` | Prints to stdout. `Prefix string` starts each line. `Debug` prints only if `Verbose bool` is `true`. Use a pointer: `&StdoutLogger{}` |
 
 ## Message envelope
 
@@ -140,8 +228,9 @@ Each one returns a pointer to its type and an error. `cfg` is a `*transport.Conf
 | gRPC, Unix socket | Protobuf (`DKGMessage`) | `Config.CodecType` |
 | QUIC | `Config.CodecType` | `Config.CodecType` |
 | libp2p | JSON | JSON |
-| HTTP | none | `Content-Type` and `Accept`: JSON, CBOR or MessagePack |
+| HTTP | none | `Content-Type` and `Accept`: JSON, CBOR or MessagePack. Any other value selects `Config.CodecType` |
 | MCP | JSON-RPC 2.0 | JSON, with byte values as hex |
+| Memory | none, passed as a Go value | JSON |
 
 - There is no codec negotiation. On gRPC, Unix sockets and QUIC, both sides must set the same `CodecType`.
 - JSON, MessagePack, YAML and BSON use the keys in the tables on this page. CBOR uses the integer keys. TOML uses the Go field names.
@@ -185,7 +274,7 @@ QUIC uses ALPN `frostdkg-quic` and one bidirectional stream per participant. lib
 | 9 | `MsgTypeError` | `MSG_TYPE_ERROR` | `ErrorMessage` |
 | 10 | `MsgTypeComplete` | `MSG_TYPE_COMPLETE` | `CompleteMessage` |
 
-The network coordinators create only session info messages and, on QUIC, error messages. They relay what participants send.
+The gRPC, Unix socket, QUIC and libp2p coordinators create only session info messages and, on QUIC, error messages. They relay what participants send. The HTTP coordinator also creates `Round1AggMessage` and `ErrorMessage` bodies. The memory coordinator answers round messages with empty messages of types 4, 6 and 8.
 
 ### Payload fields
 
@@ -221,7 +310,7 @@ Not every transport fills all `SessionInfoMessage` fields:
 | HTTP join | The assigned index | One entry per participant, null for those who have not joined |
 | HTTP session endpoints | Not set (0) | Not set |
 | libp2p | The assigned index | Empty |
-| Memory | The assigned index | Set |
+| Memory | The assigned index | One entry per connected participant, 32 zero bytes for those who have not joined |
 
 ## gRPC service
 
@@ -233,7 +322,13 @@ service DKGCoordinator {
 }
 ```
 
-`dkg.pb.go` and `dkg_grpc.pb.go` in the same directory are generated from `dkg.proto`. Do not edit them by hand.
+`dkg.pb.go` and `dkg_grpc.pb.go` in the same directory are generated from `dkg.proto`. Do not edit them by hand. Your own code needs these names from them:
+
+| Name | Use |
+|---|---|
+| `DKGCoordinatorClient` | Client interface with `ParticipantStream` |
+| `DKGCoordinatorServer` | Server interface with `ParticipantStream` |
+| `UnimplementedDKGCoordinatorServer` | Struct to embed by value in your own server. Its `ParticipantStream` returns the gRPC status `Unimplemented` |
 
 The full method name is `/dkg.DKGCoordinator/ParticipantStream`. The fields of `DKGMessage` are in [Message envelope](#message-envelope).
 
@@ -248,9 +343,10 @@ When the server ends a stream with an error, the client sees gRPC status `Unknow
 | `ErrUnexpectedMessage` | A message arrives before the join |
 | `ErrDuplicateParticipant` | The index is taken |
 | Text only | The index is out of range |
-| `ErrSessionClosed` | A stream or message arrives while the server is stopping |
+| `ErrSessionClosed` | A stream or message arrives while the server is stopping. One more message may be handled on an open stream before it ends |
+| Text of a `ParticipantError` | A message could not be sent on to another participant |
 
-On QUIC, the first three errors arrive as a type 9 message with `code` 1 and the error text. A message that the server cannot read gives the text of `ErrInvalidMessage` in the same way. When a QUIC server stops, it closes the connection.
+On QUIC, the server sends the first three errors, join payload errors and relay errors as a type 9 message with `code` 1 and the error text. After one of the first three errors it closes the connection at once, so the message may not arrive. A message that the server cannot read gives the text of `ErrInvalidMessage`. When a QUIC server stops, it closes the connection.
 
 ## HTTP endpoints
 
@@ -283,6 +379,17 @@ All paths start with `/v1`. `{id}` is the session ID.
 - The body limit is `Config.MaxMessageSize`, or 1 MiB if not set.
 
 Package `pkg/transport/http` exports the paths as constants (`PathHealth`, `PathSessions`, `PathSession`, `PathJoinSession`, `PathRound1`, `PathRound2`, `PathCertEq`, `PathCertificate`). `SessionPath`, `JoinSessionPath`, `Round1Path`, `Round2Path`, `CertEqPath` and `CertificatePath` build a path for a session ID.
+
+The package also exports header names, content types and two conversion functions:
+
+| Name | Value or result |
+|---|---|
+| `HeaderContentType`, `HeaderAccept` | `Content-Type`, `Accept` |
+| `HeaderRequestID`, `HeaderSessionID` | `X-Request-ID`, `X-Session-ID`. The server and client do not use them |
+| `ContentTypeJSON`, `ContentTypeCBOR`, `ContentTypeMsgPack` | `application/json`, `application/cbor`, `application/msgpack` |
+| `ContentTypeText` | `text/plain`, for the health check |
+| `ParseContentType(contentType string) string` | `json`, `cbor` or `msgpack`, or an empty string for another type. Ignores parameters after `;` |
+| `CodecToContentType(codecType string) string` | The content type of the codec. `application/json` for an unknown codec |
 
 ## MCP methods and tools
 
@@ -340,7 +447,7 @@ Byte values are hex strings. "Required" is what the published tool schema says. 
 |---|---|---|
 | `dkg_create_session` | `session_id`, `threshold`, `num_participants`, `ciphersuite`, `status` | 1000, 1002 |
 | `dkg_join_session` | `session_id`, `participant_idx`, `threshold`, `num_participants`, `host_pubkeys`, `ciphersuite` | 1000, 1001, 1003 |
-| `dkg_get_session` | `session_id`, `threshold`, `num_participants`, `current_participants`, `ciphersuite`, `status`, `host_pubkeys` | 1000, 1001 |
+| `dkg_get_session` | `session_id`, `threshold`, `num_participants`, `current_participants`, `ciphersuite`, `status`, `host_pubkeys` (left out while no participant has joined) | 1000, 1001 |
 | `dkg_submit_round1` | `status`, `waiting_for`. For the last submitter also `all_commitments`, `all_pops`, `all_pubnonces` | 1000, 1001, 1004 |
 | `dkg_submit_round2` | `status`, `waiting_for` | 1000, 1001, 1004 |
 | `dkg_submit_certeq` | `status`, `waiting_for`. For the last submitter also `certificate`, a placeholder | 1000, 1001, 1004 |
@@ -366,6 +473,123 @@ A submit `status` is `received` or `complete`. `waiting_for` is the number of mi
 | 1005 | `ErrorCodeTimeout` | Defined, not sent |
 | 1006 | `ErrorCodeInternal` | Defined, not sent |
 
+The constants from 1000 to 1006 have the type `ToolErrorCode`, an `int`.
+
+### MCP Go types
+
+JSON-RPC messages:
+
+| Name | What it is or does |
+|---|---|
+| `JSONRPCVersion` | The version string `2.0` |
+| `JSONRPCRequest` | Request with `JSONRPC`, `Method`, `Params` and `ID` |
+| `JSONRPCResponse` | Response with `JSONRPC`, `Result`, `Error` and `ID` |
+| `JSONRPCError` | Error object with `Code`, `Message` and `Data` |
+| `JSONRPCNotification` | Message without an ID, with `JSONRPC`, `Method` and `Params` |
+| `NewJSONRPCRequest(method, params, id)`, `NewJSONRPCNotification(method, params)` | Build a message. Return a pointer, and an error if `params` cannot be encoded |
+| `NewJSONRPCResponse(result, id)`, `NewJSONRPCErrorResponse(code, message, data, id)` | Build a `*JSONRPCResponse`. Return an error if `result` or `data` cannot be encoded |
+| `JSONRPCRequest.IsNotification() bool` | `true` if the request has no ID |
+| `JSONRPCResponse.GetError() error` | The error in the response, or nil |
+| `JSONRPCResponse.GetResult(v) error` | Decodes the result into `v`. An error if the response has an error or no result |
+| `Validate() error` on `JSONRPCRequest` and `JSONRPCResponse` | Checks the version. Also checks that a request has a method, and that a response has either a result or an error |
+
+`JSONRPCRequest` and `JSONRPCResponse` also have `MarshalJSON` and `UnmarshalJSON`, for use by `encoding/json`.
+
+Tools:
+
+| Name | What it is or does |
+|---|---|
+| `Tool` | Tool definition with `Name`, `Description` and `InputSchema` |
+| `GetToolDefinitions() []Tool` | All tool definitions |
+| `MarshalParams(params) (json.RawMessage, error)` | Encodes tool parameters as JSON |
+| `UnmarshalParams(data json.RawMessage, params) error` | Decodes tool parameters from JSON |
+| `NewToolError(code int, message string) *ToolError` | Builds a `ToolError` |
+
+Each tool has a constant of the string type `ToolName` and two structs. Their JSON keys are in [Tool inputs](#tool-inputs) and [Tool results](#tool-results).
+
+| Constant | Tool | Input struct | Result struct |
+|---|---|---|---|
+| `ToolCreateSession` | `dkg_create_session` | `CreateSessionParams` | `CreateSessionResult` |
+| `ToolJoinSession` | `dkg_join_session` | `JoinSessionParams` | `JoinSessionResult` |
+| `ToolGetSession` | `dkg_get_session` | `GetSessionParams` | `GetSessionResult` |
+| `ToolSubmitRound1` | `dkg_submit_round1` | `SubmitRound1Params` | `SubmitRound1Result` |
+| `ToolSubmitRound2` | `dkg_submit_round2` | `SubmitRound2Params` | `SubmitRound2Result` |
+| `ToolSubmitCertEq` | `dkg_submit_certeq` | `SubmitCertEqParams` | `SubmitCertEqResult` |
+| `ToolGetResult` | `dkg_get_result` | `GetResultParams` | `GetResultResult` |
+| `ToolListSessions` | `dkg_list_sessions` | `ListSessionsParams` | `ListSessionsResult`, with one `SessionSummary` per session |
+
+Sessions:
+
+| Name | What it is or does |
+|---|---|
+| `MCPSession` | A session on the server: `SessionID`, `Config`, `State`, `Participants`, `Round1Messages`, `Round2Messages`, `CertEqSignatures`, `Result`, `CreatedAt` and `UpdatedAt`. The maps use the participant index as key |
+| `MCPParticipant` | A participant in a session: `Index`, `HostPubkey` and `JoinedAt` |
+| `SessionState` | String type of a session `status` |
+| `MCPClient.GetParticipantID() string` | The participant ID given to `NewMCPClient` |
+| `MCPClient.GetParticipantIndex() int` | The index assigned by the join |
+| `MCPClient.GetSessionInfo() *JoinSessionResult` | The result of the join |
+| `MCPServer.SetStdio(reader, writer)`, `MCPClient.SetStdio(reader, writer)` | Replace the stdio streams. Meant for tests, but a stdio `MCPClient` has no streams until you set them |
+| `MCPClient.SetHTTPClient(*http.Client)` | Replaces the HTTP client. Meant for tests |
+
+| `SessionState` constant | Value |
+|---|---|
+| `StateCreated` | `created` |
+| `StateWaitingParticipants` | `waiting_participants` |
+| `StateRound1` | `round1` |
+| `StateRound2` | `round2` |
+| `StateCertEq` | `certeq` |
+| `StateCompleted` | `completed` |
+| `StateFailed` | `failed`, never set |
+
+## Memory transport
+
+Package `pkg/transport/memory` is for tests only.
+
+| `MemoryTransport` function or method | Result |
+|---|---|
+| `NewMemoryTransport(codecType string)` | `(*MemoryTransport, error)`. An empty codec means JSON |
+| `CreateSession(sessionID, *transport.SessionConfig)` | `(*Session, error)`. `ErrSessionExists` if the ID is taken |
+| `GetSession(sessionID)` | `(*Session, error)`. `ErrSessionNotFound` for an unknown ID |
+| `CloseSession(sessionID) error` | Closes and removes the session. `ErrSessionNotFound` for an unknown ID |
+| `AddParticipant(sessionID, participantID, hostPubkey)` | `(*ParticipantConnection, error)`. `ErrSessionFull` or `ErrDuplicateParticipant` |
+| `GetParticipant(sessionID, participantID)` | `(*ParticipantConnection, error)`. A `ParticipantError` with `ErrNotConnected` for an unknown participant |
+| `RemoveParticipant(sessionID, participantID) error` | Closes the connection and removes the participant. Same error for an unknown participant |
+| `SendToParticipant(ctx, sessionID, participantID, *transport.Envelope) error` | Puts a message in the participant's `MessageChan`. `ErrMessageTimeout` if `ctx` ends first |
+| `BroadcastToParticipants(ctx, sessionID, *transport.Envelope) error` | Sends to every participant. Stops at the first error |
+| `Serializer()` | The `*transport.Serializer` in use |
+
+| Coordinator or participant method | Result |
+|---|---|
+| `MemoryCoordinator.GetTransport()` | The `*MemoryTransport` |
+| `MemoryCoordinator.GetSession()` | The `*Session`, or nil before `Start` |
+| `MemoryParticipant.SendToCoordinator(ctx, *transport.Envelope) error` | Sends a message to the coordinator. No answer comes back |
+| `MemoryParticipant.ReceiveFromCoordinator(ctx)` | `(*transport.Envelope, error)`. No code fills the queue that it reads, so it waits until `ctx` ends and returns `ErrMessageTimeout`, or until `Disconnect` and returns `ErrConnectionClosed` |
+| `MemoryParticipant.GetParticipantID()`, `GetParticipantIndex()` | The ID (`string`) and the index (`int`) |
+| `MemoryParticipant.GetSessionInfo()` | The `*transport.SessionInfoMessage` from the join |
+
+| Struct | Fields |
+|---|---|
+| `Message` | `Envelope`, `ParticipantID`, and the channels `ResponseChan` and `ErrorChan` for the answer |
+| `Session` | `ID`, `Config`, `Participants` (by participant ID), `MessageChan` (messages to the coordinator), `Started` and `Closed`. The locks are `ParticipantsMu` and `CloseMu` |
+| `ParticipantConnection` | `ID`, `Index`, `HostPubkey`, `SessionID`, `MessageChan` (messages to the participant) and `Connected`. The lock is `ConnectedMu` |
+
+## libp2p addresses and streams
+
+These names in `pkg/transport/libp2p` are for the coordinator, the participant and your own hosts.
+
+| Name | Value or result |
+|---|---|
+| `DefaultCoordinatorPort` | 9000 |
+| `ListenMultiaddr(address string) (string, error)` | Turns `host:port`, a host or a multiaddress into a listen multiaddress. A missing or zero port becomes 9000. Resolves DNS names. A `ConnectionError` for an invalid address |
+| `ParticipantListenMultiaddr(address string) (string, error)` | The same, but a missing or zero port means a random port |
+| `ProtocolID` | `/frost-dkg/1.0.0` |
+| `MaxMessageSize` | 10 MiB |
+| `StreamHandler` | Function type `func(network.Stream)` |
+| `OpenStream(ctx, *DKGHost, peerID string) (network.Stream, error)` | Opens a stream to a peer with `ProtocolID` |
+| `WriteMessage(network.Stream, data []byte) error` | Writes a 4-byte length and the data. An error above `MaxMessageSize` |
+| `ReadMessage(network.Stream) ([]byte, error)` | Reads one such message. `io.EOF` if the stream has ended |
+| `HasTLS()`, `TLSEnabled()` on `P2PCoordinator` and `P2PParticipant` | Both return `true` if TLS files are loaded. libp2p encrypts connections in either case |
+
 ## Optional libp2p components
 
 These types are in `pkg/transport/libp2p`. All are off by default, and none runs a DKG. To switch them on, see [Optional libp2p components](engineering.md#optional-libp2p-components). Peer discovery has its [own page](../peer-discovery/engineering.md).
@@ -378,13 +602,16 @@ These types are in `pkg/transport/libp2p`. All are off by default, and none runs
 
 | Field | Type | Default | Effect |
 |---|---|---|---|
-| `EnableRelay` | `bool` | `false` | Sets the relay client option of go-libp2p. Creates no `RelayManager` |
+| `EnableRelay` | `bool` | `false` | Sets the relay client option of go-libp2p. go-libp2p also turns that option on by default, so `false` does not turn it off. Creates no `RelayManager` |
 | `RelayConfig` | `*RelayConfig` | nil | With `RelayConfig.EnableRelay`, creates and starts a `RelayManager`. If set, `HostConfig.EnableRelay` is ignored |
 | `EnableConnectionPool` | `bool` | `false` | Creates a pool with `DefaultPoolConfig()` |
 | `ConnectionPool` | `*PoolConfig` | nil | Creates a pool with this configuration |
 | `EnableQoS` | `bool` | `false` | Creates a QoS manager with `DefaultQoSConfig()` |
 | `QoS` | `*QoSConfig` | nil | Creates a QoS manager with this configuration |
 | `EnablePubSub`, `PubSubConfig` | `bool`, `*PubSubConfig` | `false`, nil | Not used |
+| `TLSCertFile`, `TLSKeyFile`, `TLSCAFile` | `string` | empty | Loaded into `DKGHost.TLSConfig()`. Connections do not use them |
+
+`DefaultHostConfig()` listens on `/ip4/0.0.0.0/tcp/0`, a random port, with Noise and TLS on. `NewHostFromTransportConfig(ctx, *transport.Config) (*DKGHost, error)` takes the listen address and TLS files from a `Config`, and returns `ErrInvalidConfig` for nil.
 
 `DefaultHostConfigWithPool()`, `DefaultHostConfigWithQoS()` and `DefaultHostConfigWithRelay()` return a `*HostConfig` with one component on. `DefaultHostConfigFull()` turns on the pool and QoS, but not relay. It and `DefaultHostConfigWithPubSub()` set the PubSub fields, which have no effect.
 
@@ -398,14 +625,21 @@ These types are in `pkg/transport/libp2p`. All are off by default, and none runs
 | `AllowIncoming`, `AllowOutgoing`, `WaitIncoming`, `WaitOutgoing` | Return nil |
 | `EnqueueMessage` | Returns nil and discards the message |
 
+| Other `DKGHost` method | Result |
+|---|---|
+| `Addrs()` | `[]multiaddr.Multiaddr`: the listen addresses |
+| `AddrStrings()` | `[]string`: the listen addresses, each ending in `/p2p/<peer-id>` |
+| `TLSConfig()` | The `*tls.Config` from the TLS files, or nil without them |
+| `HasTLS()` | `true` if TLS files are loaded |
+
 `DKGHost.Close()` also closes the pool, the QoS manager and the relay manager that `NewHost` created.
 
 ### Circuit relay
 
 | Function | Returns |
 |---|---|
-| `NewRelayManager(h host.Host, *RelayConfig)` | `(*RelayManager, error)`, not started. nil configuration means the defaults, with relay off. Writes defaults into zero fields of your configuration |
-| `NewRelayEnabledHost(ctx, *HostConfig, *RelayConfig)` | `(*DKGHost, *RelayManager, error)`, with the manager started |
+| `NewRelayManager(h host.Host, *RelayConfig)` | `(*RelayManager, error)`, not started. nil configuration means the defaults, with relay off. In your configuration, zero or negative values of `RelayHopLimit`, `ReservationTTL`, `ReservationRefreshInterval` and `MaxReservations` are replaced by the defaults |
+| `NewRelayEnabledHost(ctx, *HostConfig, *RelayConfig)` | `(*DKGHost, *RelayManager, error)`, with the manager started. The host does not know this manager: call its `Stop` before you close the host |
 | `NewHostWithRelayOptions(ctx, *HostConfig, *RelayConfig)` | `(*DKGHost, error)`, without a manager |
 | `BuildRelayHostOptions(*RelayConfig)` | `[]libp2p.Option`: relay client, hole punching and, if set, relay service. nil unless `EnableRelay` is set |
 
@@ -418,7 +652,7 @@ These types are in `pkg/transport/libp2p`. All are off by default, and none runs
 | `StaticRelays` | nil | Relay multiaddresses, each ending in `/p2p/<peer-id>` |
 | `RelayHopLimit` | 1 | Not used |
 | `ReservationTTL` | 1 h | How long this side treats a reservation as valid |
-| `ReservationRefreshInterval` | 45 min | How often to look for reservations to renew |
+| `ReservationRefreshInterval` | 45 min | How often to look for reservations to renew. Only those with less than a fifth of `ReservationTTL` left are renewed. With the defaults no check falls in that time, so a reservation expires before it is renewed. Set a value below a fifth of `ReservationTTL` |
 | `MaxReservations` | 3 | Limit for reservations with static relays. `ReserveRelay` does not check it |
 | `EnableAutoRelay` | `false` | Not used |
 | `RelayServiceConfig` | nil | Limits of the relay service. nil means `DefaultRelayServiceConfig()` |
@@ -429,17 +663,17 @@ The constants `DefaultRelayHopLimit`, `DefaultReservationTTL`, `DefaultReservati
 |---|---|
 | `MaxReservations` | 128 |
 | `MaxCircuits` | 16 |
-| `MaxReservationsPerPeer` | 4 |
+| `MaxReservationsPerPeer` | 4. Not used: go-libp2p keeps one reservation per peer |
 | `MaxReservationsPerIP` | 8 |
 | `ReservationTTL` | 1 h |
 | `MaxDuration` | 2 min per relayed connection |
 | `MaxData` | 128 KiB per relayed connection |
 
-If you pass your own `RelayServiceConfig`, set every field. Zero fields are not replaced by defaults.
+If you pass your own `RelayServiceConfig`, set every field. Zero fields are not replaced by defaults. The limit per network (ASN) is not set, so the relay refuses reservations from IPv6 addresses whose ASN is known.
 
 | `RelayManager` method | Result |
 |---|---|
-| `Start(ctx) error`, `Stop(ctx) error` | `ErrRelayAlreadyStarted`, `ErrRelayAlreadyStopped` or `ErrRelayNotStarted` if called in the wrong order. A second `Stop` returns nil |
+| `Start(ctx) error`, `Stop(ctx) error` | `ErrRelayAlreadyStarted`, `ErrRelayAlreadyStopped` or `ErrRelayNotStarted` if called in the wrong order. A second `Stop` returns nil. Do not call `Stop` before `Start`: the manager can then no longer be stopped. `Stop` can also return the context error or an error from closing the relay |
 | `ReserveRelay(ctx, peer.AddrInfo)` | `(*RelayReservation, error)`. `ErrRelayNotEnabled`, `ErrRelayNotStarted`, or a `RelayError` if it cannot connect or reserve |
 | `RefreshReservation(ctx, peer.ID)` | `(*RelayReservation, error)`. `ErrNoRelaysAvailable` if there is no reservation with that relay. Otherwise as `ReserveRelay` |
 | `RemoveReservation(peer.ID)` | Forgets the reservation on this side only |
@@ -456,16 +690,16 @@ If you pass your own `RelayServiceConfig`, set every field. Zero fields are not 
 | `PoolConfig` field | `DefaultPoolConfig()` | Option | Meaning |
 |---|---|---|---|
 | `LowWatermark` | 64 | `WithLowWatermark` | Trimming stops at about this many connections |
-| `HighWatermark` | 128 | `WithHighWatermark` | Trimming starts above this. Also the limit for tracked peers |
+| `HighWatermark` | 128 | `WithHighWatermark` | Trimming starts at this many connections. Also the limit for tracked peers |
 | `MaxConnectionsPerPeer` | 4 | `WithMaxConnectionsPerPeer` | Not used, but must be at least 1 |
-| `MaxStreamsPerConnection` | 256 | `WithMaxStreamsPerConnection` | Limit for `RecordStreamOpen`, counted per peer. Also sets the go-libp2p resource limits |
+| `MaxStreamsPerConnection` | 256 | `WithMaxStreamsPerConnection` | Limit for `RecordStreamOpen`, counted per peer. Together with `HighWatermark`, also sets the go-libp2p resource limits |
 | `GracePeriod` | 30 s | `WithGracePeriod` | A new connection is not trimmed during this time |
-| `IdleTimeout` | 5 min | `WithIdleTimeout` | After this, an idle peer is no longer tracked. Its connection stays open |
-| `HealthCheckInterval` | 30 s | `WithHealthCheckInterval` | How often idle peers are counted as health check failures. 0 turns this off |
+| `IdleTimeout` | 5 min | `WithIdleTimeout` | At the next cleanup after this, an idle peer is no longer tracked, unless it has open streams or critical priority. Its connection stays open |
+| `HealthCheckInterval` | 30 s | `WithHealthCheckInterval` | How often idle peers are counted as health check failures. A peer counts at every check while it is past both `GracePeriod` and `IdleTimeout` and has no open streams. 0 turns this off |
 | `EnablePriorityTagging` | `true` | `WithPriorityTagging` | If `false`, `TagSession` and `UntagSession` do nothing |
-| `CleanupInterval` | 1 min | `WithCleanupInterval` | How often idle peers are removed. Must be positive |
+| `CleanupInterval` | 1 min | `WithCleanupInterval` | How often idle peers are removed. Must be positive. `Validate` does not check it, and another value makes the program panic |
 
-`Validate` returns `ErrInvalidPoolConfig` if a watermark, connection or stream limit is below 1, if `HighWatermark` is below `LowWatermark`, or if one of the other durations is negative.
+`Validate` returns `ErrInvalidPoolConfig` if a watermark, connection or stream limit is below 1, if `HighWatermark` is below `LowWatermark`, or if `GracePeriod`, `IdleTimeout` or `HealthCheckInterval` is negative. It does not check `CleanupInterval`.
 
 | `ConnectionPool` method | Result |
 |---|---|
@@ -477,11 +711,11 @@ If you pass your own `RelayServiceConfig`, set every field. Zero fields are not 
 | `TagSession(peer.ID, sessionID string, SessionPriority) error` | `ErrPoolClosed` or `ErrPeerNotTracked` |
 | `UntagSession(peer.ID, sessionID string)` | No result |
 | `ShouldReuseConnection(peer.ID) bool` | `true` if the peer is tracked, not idle and below the stream limit |
-| `GetPeerPriority(peer.ID)`, `GetPeerStreamCount(peer.ID)` | `SessionPriorityNormal` and 0 for an unknown peer |
+| `GetPeerPriority(peer.ID)`, `GetPeerStreamCount(peer.ID)` | `SessionPriorityNormal` and 0 for an unknown peer. A tracked peer has `SessionPriorityLow` after its last session tag is removed |
 | `Stats()` | `PoolStats`: `ActivePeers`, `TotalConnections`, `ReuseCount`, `TrimmedConnections`, `HealthCheckFailures` |
 | `Close() error` | A `PoolError` if shutdown fails. A second call returns nil |
 
-`SessionPriority` is `SessionPriorityLow`, `SessionPriorityNormal`, `SessionPriorityHigh` or `SessionPriorityCritical`. A critical peer is never trimmed. `TrimmedConnections` counts peers removed for being idle, not closed connections. `PoolError` has `Op`, `Peer` and `Err`.
+`SessionPriority` is `SessionPriorityLow`, `SessionPriorityNormal`, `SessionPriorityHigh` or `SessionPriorityCritical`. Its `String()` returns `low`, `normal`, `high`, `critical` or, for another value, `unknown`. A critical peer is never trimmed. `TrimmedConnections` counts peers removed for being idle, not closed connections. `PoolError` has `Op`, `Peer` and `Err`.
 
 ### Quality of service
 
@@ -501,9 +735,9 @@ If you pass your own `RelayServiceConfig`, set every field. Zero fields are not 
 | `QoSManager` method | Result |
 |---|---|
 | `AllowIncoming`, `AllowOutgoing` `(ctx, peer.ID, size int) error` | Answer at once: `ErrBandwidthExceeded` or `ErrPeerBandwidthExceeded` |
-| `WaitIncoming`, `WaitOutgoing` `(ctx, peer.ID, size int) error` | Wait for capacity: `ErrBackpressureTimeout`, or `context.Canceled`. The timeout error comes at once if the wait would be too long or `size` is above the burst |
+| `WaitIncoming`, `WaitOutgoing` `(ctx, peer.ID, size int) error` | Wait for capacity: `ErrBackpressureTimeout`, or `context.Canceled`. The timeout error comes at once if the wait would be too long or `size` is above the burst. A deadline on `ctx` also gives `ErrBackpressureTimeout` |
 | `EnqueueMessage(data []byte, peer.ID, transport.MessageType) error` | `ErrQueueFull` when `QueueSize` messages wait |
-| `DequeueMessage(ctx)` | `(*QueuedMessage, error)`. Blocks while the queue is empty |
+| `DequeueMessage(ctx)` | `(*QueuedMessage, error)`. Blocks while the queue is empty, until `ctx` ends. Then it returns the context error |
 | `TryDequeueMessage()` | `*QueuedMessage`, or nil if the queue is empty |
 | `SetGlobalInLimit(int64)`, `SetGlobalOutLimit(int64)` | Change a global limit. 0 or less removes it. The burst becomes the smaller of `BurstSize` and the new limit |
 | `Stats()`, `QueueLength()`, `ResetStats()` | `Stats()` returns `QoSStats`: `TotalBytesIn`, `TotalBytesOut`, `DroppedMessages`, `QueueLength`, `PeerCount`. `QueueLength()` returns an `int`. `ResetStats()` returns nothing and sets the byte and dropped-message counters to 0 |
@@ -528,7 +762,7 @@ After `Close`, the `Allow`, `Wait`, `EnqueueMessage` and `DequeueMessage` method
 
 | `PubSubConfig` field | `DefaultPubSubConfig()` | Meaning |
 |---|---|---|
-| `MaxMessageSize` | 1 MiB | Limit for a published message. 0 rejects every message that is not empty |
+| `MaxMessageSize` | 1 MiB | Limit for a published message, after JSON wrapping. 0 rejects every message that is not empty. GossipSub drops messages above its own limit of 1 MiB, so a higher value has no use |
 | `EnableAcknowledgments` | `false` | See `PublishWithAck` |
 | `ValidateMessages` | `true` | Validates nothing |
 | `EnableGossipSub` | `true` | Not used: the manager always uses GossipSub |
@@ -544,7 +778,7 @@ The constants `DefaultMaxMessageSize`, `DefaultHeartbeatInterval`, `DefaultMessa
 | `LeaveSession(sessionID) error` | `ErrPubSubTopicNotFound` if not joined |
 | `Publish(ctx, sessionID, data) error` | `ErrPubSubInvalidMessage` for nil data, `ErrPubSubMessageTooLarge`, `ErrPubSubTopicNotFound` |
 | `PublishTargeted(ctx, sessionID, data, peer.ID) error` | Publishes a JSON `TargetedMessage` to every subscriber. Also `ErrPubSubInvalidPeer` for an empty peer ID |
-| `PublishWithAck(ctx, sessionID, data, msgID, timeout) error` | With acknowledgments off, the same as `Publish`. With them on, publishes a JSON `AckMessage`, waits for `timeout` and returns nil, or returns the context error if `ctx` ends first. No code sends or receives acknowledgments |
+| `PublishWithAck(ctx, sessionID, data, msgID, timeout) error` | With acknowledgments off, the same as `Publish`. With them on, publishes a JSON `AckMessage`, waits for `timeout` or for `Close` and returns nil, or returns the context error if `ctx` ends first. No code sends or receives acknowledgments |
 | `BroadcastEnvelope(ctx, sessionID, *transport.Envelope) error` | Publishes the envelope as JSON. `ErrPubSubInvalidMessage` for nil |
 | `ReceiveEnvelope(ctx, sessionID)` | `(*transport.Envelope, error)`. `ErrPubSubTopicNotFound`, or a `PubSubError` if the read or the decoding fails |
 | `HasSession(sessionID)`, `Sessions()`, `SessionPeers(sessionID)` | `bool`, `[]string`, `[]peer.ID` |
@@ -564,7 +798,7 @@ After `Close`, the join, leave, publish, broadcast and receive methods return `E
 | `Namespace` | `frost_dkg` | First part of each metric name. Empty means the default |
 | `Subsystem` | `libp2p` | Second part of each metric name. Empty means the default |
 | `HTTPEnabled` | `false` | Lets `StartHTTPServer` open an endpoint |
-| `HTTPAddr` | empty | Listen address. Required if `HTTPEnabled` is set, else `ErrMetricsInvalidConfig` |
+| `HTTPAddr` | empty | Listen address. Required if `Enabled` and `HTTPEnabled` are set, else `ErrMetricsInvalidConfig` |
 | `HTTPPath` | `/metrics` | Path of the endpoint. Must start with `/`. Empty means the default |
 | `HistogramBuckets` | 0.0001, 0.0005, 0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1 | Buckets for message latency, in seconds. nil means the default |
 | `RoundDurationBuckets` | 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120 | Buckets for round duration, in seconds. nil means the default |
@@ -582,7 +816,7 @@ With the default namespace and subsystem, the metrics are:
 | `frost_dkg_libp2p_message_latency_seconds` | histogram | `type` | `RecordMessageLatency(msgType string, time.Duration)`, or `NewMessageTimer(msgType)` and `Stop()` |
 | `frost_dkg_libp2p_round_duration_seconds` | histogram | `round` | `RecordRoundDuration(round string, time.Duration)`, or `NewRoundTimer(round)` and `Stop()` |
 
-The caller chooses the values of `type` and `round`.
+The caller chooses the values of `type` and `round`. `NewMessageTimer` returns a `*MessageTimer` and `NewRoundTimer` a `*RoundTimer`. `Stop()` records the time since the timer was created.
 
 | Other `MetricsCollector` method | Result |
 |---|---|
@@ -610,7 +844,7 @@ Package `pkg/transport/tls` builds `crypto/tls` configurations. The gRPC, HTTP a
 
 The minimum and maximum version are both TLS 1.3. Go chooses the cipher suites.
 
-**An empty `serverName` does not turn off verification.** `net/http` and gRPC fill it in from the address. With a plain `tls.Client` you must set it, or the handshake fails.
+**An empty `serverName` does not turn off verification.** `net/http`, gRPC and quic-go fill it in from the address. With a plain `tls.Client` you must set it, or the handshake fails.
 
 For mutual TLS, use both functions with a CA file. `frosttls` stands for `github.com/jeremyhahn/go-frostdkg/pkg/transport/tls`, and `tls` for `crypto/tls`.
 
@@ -695,6 +929,17 @@ Read the wrapper types with `errors.As`. Each one unwraps to the error it holds.
 | `ParticipantError` | `ParticipantID`, `Index`, `Err` |
 | `SenderIdentityError` | `PeerID`, `BoundIndex`, `ClaimedIndex`. Unwraps to `ErrSenderIdentityMismatch` |
 | `SerializerError` | `Operation`, `CodecType`, `Err` |
+
+The `Unwrap` method of these types, and of `RouteError`, `PoolError`, `PubSubError`, `RelayError` and `MetricsError` in the subpackages, returns the wrapped error.
+
+| Function | Returns |
+|---|---|
+| `NewConnectionError(address, err)` | A `ConnectionError`, or nil if `err` is nil |
+| `NewSessionError(sessionID, err)` | A `SessionError`, or nil if `err` is nil |
+| `NewProtocolError(protocol, err)` | A `ProtocolError`, or nil if `err` is nil |
+| `NewParticipantError(participantID, index, err)` | A `ParticipantError`, or nil if `err` is nil |
+| `NewTLSError(message, err)` | A `TLSError`, also if `err` is nil |
+| `NewSenderIdentityError(peerID, boundIndex, claimedIndex)` | A `SenderIdentityError` |
 
 ### `pkg/transport/http`
 

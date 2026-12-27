@@ -377,7 +377,7 @@ A stopped manager cannot start again. Call `Start` before `Stop`: after an early
 
 The pool does two separate things:
 
-1. **It sets limits on the host.** go-libp2p closes the lowest-priority connections above `HighWatermark`, and applies resource limits. This also works for a coordinator or participant.
+1. **It sets limits on the host.** go-libp2p closes the lowest-priority connections when their number reaches `HighWatermark`, and applies resource limits. This also works for a coordinator or participant.
 2. **It keeps counts for your code.** `NewHost` registers connects and disconnects. Your code calls `TagSession`, `RecordActivity`, `RecordStreamOpen` and `RecordStreamClose`. These counts do not open, close or reuse a connection.
 
 - Tag a peer after it connects, else `TagSession` returns `ErrPeerNotTracked`. `SessionPriorityCritical` protects the peer from trimming. Call `UntagSession` when the session ends.

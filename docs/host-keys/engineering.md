@@ -173,7 +173,7 @@ Use an output only after the finalize step succeeds. It holds `SecretShare`, `Th
 | `ErrHostKeyZeroized` | The software key was already zeroized |
 | `ErrHostKeyECDHFailed` | ECDH failed, for example on an invalid public key |
 | `ErrHostKeySignFailed` | Signing failed |
-| `ErrFROSTDKGDecryptionFailed` | Share decryption failed: wrong data length, an invalid share scalar or, in the `WithHostKey` step 2, an invalid nonce or any `ECDH` error. Step 1 returns `ECDH` errors unchanged |
+| `ErrFROSTDKGDecryptionFailed` | Share decryption failed: wrong data length, an invalid share scalar or, in the `WithHostKey` step 2, an invalid nonce or any `ECDH` error. With a raw key, an invalid scalar in your own share returns the go-frost error instead. Step 1 returns `ECDH` errors unchanged |
 | `ErrFROSTDKGShareVerificationFailed` | The summed share does not match the commitments; the sender is not named |
 
 ## CLI

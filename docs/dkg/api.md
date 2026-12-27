@@ -1,6 +1,6 @@
 # DKG: Go API reference
 
-> **Status: NORMATIVE** · Scope: exported identifiers of `pkg/dkg` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: exported identifiers of `pkg/dkg` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 **Embedded Go is the only way to call this package.** No network transport and no CLI command completes a DKG: on every network transport, `RunDKG` returns `transport.ErrDKGNotImplemented`. Your application carries the messages.

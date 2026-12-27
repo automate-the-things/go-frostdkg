@@ -1,6 +1,6 @@
 # DKG transports: API and wire reference
 
-> **Status: NORMATIVE** · Scope: `pkg/transport` and its subpackages · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: `pkg/transport` and its subpackages · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 **No network transport completes a DKG.** On gRPC, Unix sockets, HTTP, QUIC, libp2p and MCP, `RunDKG` returns `transport.ErrDKGNotImplemented`. These interfaces carry messages, but they do not complete a ceremony. The in-memory transport is a test double that returns a fixed result.
@@ -44,10 +44,10 @@ type Coordinator interface {
 | Method | Returns |
 |---|---|
 | `Start` | nil when the coordinator runs. An error if it is already started. gRPC, Unix socket, HTTP and QUIC return a `ConnectionError` if they cannot listen. gRPC, HTTP and QUIC return a `TLSError` if TLS files do not load |
-| `Stop` | gRPC, Unix socket: always nil. QUIC: nil, or `ErrSessionTimeout` if the context ends first. HTTP, MCP: the shutdown error of the Go HTTP server, if any. libp2p: the context error, a timeout error after 5 seconds, or the error from closing the host. libp2p, MCP and memory return an error if the coordinator was never started |
+| `Stop` | gRPC, Unix socket: always nil. QUIC: nil, or `ErrSessionTimeout` if the context ends first. HTTP, MCP over HTTP: the shutdown error of the Go HTTP server, if any. MCP over stdio: nil, but only after the next input line or the end of the input, also when the context has ended. libp2p: the context error, a timeout error after 5 seconds, or the error from closing the host. libp2p, MCP and memory return an error if the coordinator was never started |
 | `Address` | See the next table |
 | `SessionID` | The session ID. gRPC, Unix socket and QUIC use `SessionConfig.SessionID`, or `session-` and 32 random hex characters if it is empty. The others use the constructor argument, which must not be empty |
-| `WaitForParticipants` | nil when `n` participants are joined. On gRPC, Unix sockets, QUIC and libp2p, a participant that has left does not count. libp2p accepts only the session's full participant count as `n`. For its errors, see [Errors](engineering.md#errors) |
+| `WaitForParticipants` | nil when `n` participants are joined. On gRPC, Unix sockets, QUIC and libp2p, a participant that has called `Disconnect` does not count. libp2p accepts only the session's full participant count as `n`. For its errors, see [Errors](engineering.md#errors) |
 
 | Transport | `Address()` |
 |---|---|
@@ -336,7 +336,7 @@ The full method name is `/dkg.DKGCoordinator/ParticipantStream`. The fields of `
 2. The coordinator replies with type 2.
 3. The coordinator sends each later message to all other participants.
 
-When the server ends a stream with an error, the client sees gRPC status `Unknown` and the error text. `errors.Is` does not match the server's sentinel on the client.
+When the server ends a stream with one of the errors below, the client sees gRPC status `Unknown` and the error text. gRPC itself uses other statuses: `ResourceExhausted` for a message over the size limit, and `Unavailable` when the server is stopped or `Stop` ends the stream because its context has ended. `errors.Is` does not match the server's sentinel on the client.
 
 | Server error | When |
 |---|---|
@@ -346,7 +346,7 @@ When the server ends a stream with an error, the client sees gRPC status `Unknow
 | `ErrSessionClosed` | A stream or message arrives while the server is stopping. One more message may be handled on an open stream before it ends |
 | Text of a `ParticipantError` | A message could not be sent on to another participant |
 
-On QUIC, the server sends the first three errors, join payload errors and relay errors as a type 9 message with `code` 1 and the error text. After one of the first three errors it closes the connection at once, so the message may not arrive. A message that the server cannot read gives the text of `ErrInvalidMessage`. When a QUIC server stops, it closes the connection.
+On QUIC, the server sends the first three errors, join payload errors and relay errors as a type 9 message with `code` 1 and the error text. After one of the first three errors it closes the connection at once, so the message may not arrive. A message that the server cannot read gives the text of `ErrInvalidMessage`. When a QUIC server stops, it closes the connections of the participants that have joined.
 
 ## HTTP endpoints
 

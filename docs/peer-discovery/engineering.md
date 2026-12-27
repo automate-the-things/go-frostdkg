@@ -1,6 +1,6 @@
 # Peer discovery
 
-> **Status: NORMATIVE** · Scope: `pkg/transport/libp2p/discovery.go` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: `pkg/transport/libp2p/discovery.go` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 `DiscoveryService` lets libp2p peers find each other through a Kademlia DHT. A peer advertises a name, and other peers look that name up.
@@ -19,7 +19,7 @@ There is no mDNS or other local-network discovery.
 
 ## Example
 
-This joins the DHT, advertises a session and looks for its other peers:
+This joins the DHT, waits for a DHT peer, advertises a session and looks for its other peers:
 
 ```go
 func findPeers(ctx context.Context, bootstrap, sessionID string) ([]peer.AddrInfo, error) {
@@ -34,6 +34,13 @@ func findPeers(ctx context.Context, bootstrap, sessionID string) ([]peer.AddrInf
 	defer func() { _ = h.Close() }() // also stops advertising
 
 	d := h.Discovery()
+	for d.DHT().RoutingTable().Size() == 0 { // wait for the first DHT peer
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 	if err := d.AdvertiseSession(ctx, sessionID); err != nil {
 		return nil, err
 	}
@@ -41,7 +48,9 @@ func findPeers(ctx context.Context, bootstrap, sessionID string) ([]peer.AddrInf
 }
 ```
 
-The package clause and imports are left out. `context` is from the standard library. `libp2p` is `github.com/jeremyhahn/go-frostdkg/pkg/transport/libp2p`. `peer` is `github.com/libp2p/go-libp2p/core/peer`.
+The package clause and imports are left out. `context` and `time` are from the standard library. `libp2p` is `github.com/jeremyhahn/go-frostdkg/pkg/transport/libp2p`. `peer` is `github.com/libp2p/go-libp2p/core/peer`.
+
+The function closes its host when it returns, and other peers can then no longer reach it. In a long-running program, keep the host open. An empty list means that no other peer was found, so look again later.
 
 To use a host you already have, call `NewDiscoveryService(dkgHost.Host(), cfg)` and then `Start(ctx)`.
 
@@ -59,6 +68,8 @@ Use server mode for stable hosts that others can reach. Use client mode for host
 
 ## Behaviour to plan for
 
+- **Wait for a peer in the routing table before you advertise or look up a name.** The table is still empty just after `Start` or `NewHostWithDiscovery` returns. A lookup then finds nothing. An advertisement fails and is tried again only after 2 minutes.
+- At least one bootstrap peer must answer DHT queries. If all of them use client mode, the routing table stays empty.
 - **A nil error from an advertise call does not mean the record was published.** Publishing runs in the background and its failure is not reported.
 - **Stopping an advertisement does not withdraw it.** It only stops publishing the record again. Lookups can return this host until the DHT peers that store the record drop it. `AdvertiseTTL` does not shorten that time.
 - The context you pass to `Start` or `NewHostWithDiscovery` must live as long as the service. The DHT keeps using it, so do not pass one with a short timeout.

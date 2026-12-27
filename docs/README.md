@@ -1,6 +1,6 @@
 # go-frostdkg Documentation
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 > Index of the go-frostdkg documentation.
 
 The `pkg/dkg` library runs a complete DKG. No network transport does, and neither does the CLI: `RunDKG` returns `transport.ErrDKGNotImplemented`. Start with the [project README](../README.md).

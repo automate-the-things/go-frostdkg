@@ -13,4 +13,4 @@ Other errors can stop it earlier.
 - [User guide](../../docs/dkg/user.md): first run and troubleshooting
 
 From the repository root, `make build-cli` builds `./bin/frostdkg`,
-`make test-cli` runs the tests and `make coverage-cli` writes a coverage report.
+`make test-cli` runs the unit tests and `make coverage-cli` writes a coverage report.

@@ -47,7 +47,7 @@ type Coordinator interface {
 | `Stop` | gRPC, Unix socket: always nil. QUIC: nil, or `ErrSessionTimeout` if the context ends first. HTTP, MCP: the shutdown error of the Go HTTP server, if any. libp2p: the context error, a timeout error after 5 seconds, or the error from closing the host. libp2p, MCP and memory return an error if the coordinator was never started |
 | `Address` | See the next table |
 | `SessionID` | The session ID. gRPC, Unix socket and QUIC use `SessionConfig.SessionID`, or `session-` and 32 random hex characters if it is empty. The others use the constructor argument, which must not be empty |
-| `WaitForParticipants` | nil when `n` participants have joined. For its errors, see [Errors](engineering.md#errors) |
+| `WaitForParticipants` | nil when `n` participants are joined. On gRPC, Unix sockets, QUIC and libp2p, a participant that has left does not count. libp2p accepts only the session's full participant count as `n`. For its errors, see [Errors](engineering.md#errors) |
 
 | Transport | `Address()` |
 |---|---|
@@ -369,7 +369,7 @@ All paths start with `/v1`. `{id}` is the session ID.
 |---|---|
 | 202 | Not all participants have submitted, or the certificate is not ready. Try again later |
 | 400 | The body cannot be read or decoded, the body is over the limit, `participant_idx` is missing or invalid, or the path has no session ID |
-| 404 | Unknown session, participant or endpoint |
+| 404 | Unknown session, participant or endpoint. `GET .../round2` does not check that the participant exists |
 | 405 | The endpoint does not support this method |
 | 409 | The session is full, or the host public key has already joined |
 | 500 | The response cannot be serialized |
@@ -565,7 +565,7 @@ Package `pkg/transport/memory` is for tests only.
 | `MemoryParticipant.SendToCoordinator(ctx, *transport.Envelope) error` | Sends a message to the coordinator. No answer comes back |
 | `MemoryParticipant.ReceiveFromCoordinator(ctx)` | `(*transport.Envelope, error)`. No code fills the queue that it reads, so it waits until `ctx` ends and returns `ErrMessageTimeout`, or until `Disconnect` and returns `ErrConnectionClosed` |
 | `MemoryParticipant.GetParticipantID()`, `GetParticipantIndex()` | The ID (`string`) and the index (`int`) |
-| `MemoryParticipant.GetSessionInfo()` | The `*transport.SessionInfoMessage` from the join |
+| `MemoryParticipant.GetSessionInfo()` | The `*transport.SessionInfoMessage` that `RunDKG` received. nil before that |
 
 | Struct | Fields |
 |---|---|
@@ -969,7 +969,7 @@ These values are separate from the ones in `pkg/transport`, also where the names
 
 These belong to the [optional components](#optional-libp2p-components). The DKG coordinator and participant do not return them, with these exceptions: their constructors can return a wrapped `ErrInvalidPoolConfig`, `ErrInvalidQoSConfig`, `PoolError` or `RelayError` if `HostConfig` turns on the pool, QoS or relay and it cannot be set up. `Stop` and `Disconnect` can also return a `PoolError` if the pool does not shut down.
 
-These are reserved: `ErrPeerConnectionLimitReached`, `ErrHealthCheckFailed`, `ErrNoBootstrapPeers`, `ErrInvalidRendezvous`, `ErrAdvertiseFailed`, `ErrMetricsNotStarted`, `ErrMetricsRegistrationFailed`, `ErrMetricsServerShutdown`, `ErrPubSubAckTimeout`, `ErrRelayConnectionFailed`, `ErrRelayReservationFailed`, `ErrRelayReservationExpired`, `ErrInvalidRelayAddress` and `ErrRelayHopLimitExceeded`.
+These are reserved: `ErrPeerConnectionLimitReached`, `ErrHealthCheckFailed`, `ErrNoBootstrapPeers`, `ErrAdvertiseFailed`, `ErrMetricsNotStarted`, `ErrMetricsRegistrationFailed`, `ErrMetricsServerShutdown`, `ErrPubSubAckTimeout`, `ErrRelayConnectionFailed`, `ErrRelayReservationFailed`, `ErrRelayReservationExpired`, `ErrInvalidRelayAddress` and `ErrRelayHopLimitExceeded`. `ErrInvalidRendezvous` belongs to a check that cannot fail, so no call returns it.
 
 | Component | Errors |
 |---|---|

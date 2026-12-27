@@ -2647,18 +2647,21 @@ jobs:
             designed_exit retargeted "PR $PR_NUM was retargeted to ${base_live:-unknown} since this run was created for $BASE_REF. Push a new head, or take code-review off and add it again, to review against the new base."
           fi
           owner_hold "$(jq -c '[.labels[]?.name]' <<<"$pr")"
+          # LOCAL: on GitHub both no-code approvals below, the trusted head's and the dependency update's, wait for CI Gate here.
+          nocode_ci_gate() {
+            local ci
+            printf 'Authorization: Bearer %s\n' "$ACTIONS_TOKEN" > "$WORK/gha.hdr"
+            ci=$(curl -fsS --proto '=https' --max-time 60 --retry 3 --retry-all-errors -H @"$WORK/gha.hdr" \
+                   -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
+                   "$REPO_API/commits/$EVENT_SHA/check-runs?check_name=CI%20Gate&filter=latest&per_page=100" | ci_gate_state) ||
+              die "cannot read CI Gate on $EVENT_SHA"
+            rm -f "$WORK/gha.hdr"
+            [ "$ci" = success ] || { echo "requested=true" >> "$GITHUB_OUTPUT"; designed_exit ci-pending "[ci-gate] No code changed on $EVENT_SHA and its CI Gate is $ci: it is approved only once CI Gate is green (ruling 2029). code-review-on-ci.yml re-runs this job when CI completes green."; }
+          }
           # v5.21.0 (ruling 2029 (b)): a trusted head (TRUSTED_PR) ...
           # (older notes: the version entries in CHANGELOG-code-review.md)
           if [ "$CODE" = false ] && jq -e "($TRUSTED_PR) == true" <<<"$pr" >/dev/null; then
-            if [ "$FORGE" = github ]; then
-              printf 'Authorization: Bearer %s\n' "$ACTIONS_TOKEN" > "$WORK/gha.hdr"
-              ci=$(curl -fsS --proto '=https' --max-time 60 --retry 3 --retry-all-errors -H @"$WORK/gha.hdr" \
-                     -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
-                     "$REPO_API/commits/$EVENT_SHA/check-runs?check_name=CI%20Gate&filter=latest&per_page=100" | ci_gate_state) ||
-                die "cannot read CI Gate on $EVENT_SHA"
-              rm -f "$WORK/gha.hdr"
-              [ "$ci" = success ] || { echo "requested=true" >> "$GITHUB_OUTPUT"; designed_exit ci-pending "[ci-gate] No code changed on $EVENT_SHA and its CI Gate is $ci: it is approved only once CI Gate is green (ruling 2029). code-review-on-ci.yml re-runs this job when CI completes green."; }
-            fi
+            if [ "$FORGE" = github ]; then nocode_ci_gate; fi
             if [ "${HELD:-}" = true ] || { [ "${SENSITIVE:-}" = true ] && [ "${INFOSEC:-}" != true ]; }; then
               echo "No code changed on $EVENT_SHA, but a workflow, release or excluded file changed outside InfoSec's guard: an allowlisted approver approves it (ruling 2029)."
               echo "skip=infosec-hold" >> "$GITHUB_OUTPUT"
@@ -2670,6 +2673,7 @@ jobs:
           # v5.14.4: a Dependabot dependency update, its author ...
           # (older notes: the version entries in CHANGELOG-code-review.md)
           if [ "${DEPS:-}" = true ] && [ -n "${DEPENDENCY_BOT:-}" ] && [ "$(jq -r '.user.login // empty' <<<"$pr")" = "$DEPENDENCY_BOT" ]; then
+            if [ "$FORGE" = github ]; then nocode_ci_gate; fi  # LOCAL: as the trusted no-code head above
             { echo "requested=true"; echo "nocode=true"; echo "deps=true"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -2949,7 +2953,7 @@ jobs:
           [ -n "$CODEX_DEEP_MODEL" ] || die "CODEX_DEEP_MODEL is empty"
           # v5.21.0 (ruling 2029 (c)): the tier reads the CODE ...
           # (older notes: the version entries in CHANGELOG-code-review.md)
-          : > "$WORK/notcode"
+          # LOCAL: $WORK/notcode exists only when the split has a result: an empty list says that every file is code.
           if [ "$changed" != null ]; then
             eval "$NOT_CODE_SH"
             printf '%s\n' "$changed" > "$WORK/tier-all.json"
@@ -3141,11 +3145,12 @@ jobs:
 
           # v5.18.0, v5.21.0: A ROUND STARTS on a push, an open or ...
           # (older notes: the version entries in CHANGELOG-code-review.md)
+          # LOCAL: needs-owner taken off starts a round, as the job's own condition says.
           case "${EVENT_ACTION}:${EVENT_LABEL}" in
-            ready_for_review:*|labeled:code-review|synchronize:*|opened:*|reopened:*) ;;
+            ready_for_review:*|labeled:code-review|unlabeled:needs-owner|synchronize:*|opened:*|reopened:*) ;;
             *)
               echo "skip=not-ready" >> "$GITHUB_OUTPUT"
-              echo "The ${EVENT_ACTION} event starts no review round (v5.21.0): $REVIEWER reviews a head on a push, an open or reopen, the PR marked ready, or the code-review label added."
+              echo "The ${EVENT_ACTION} event starts no review round (v5.21.0): $REVIEWER reviews a head on a push, an open or reopen, the PR marked ready, the code-review label added, or the needs-owner label taken off."
               exit 0 ;;
           esac
 
@@ -3846,7 +3851,8 @@ jobs:
               diff_names now --no-renames "$base" HEAD || die "cannot diff $base..$EVENT_SHA"
               diff_names was --no-renames "$pbase" "$prev" || die "cannot diff $pbase..$prev"
               inpr=$(grep -xFf <(printf '%s\n' "$now" "$was") <<<"$fix" || true)
-              if [ -n "$notcode" ]; then
+              # LOCAL: with no split result for the head, or a head with no code file, every name stays in scope.
+              if [ -f "$WORK/notcode" ] && [ -n "$(grep -vxFf "$WORK/notcode" <<<"$files" || true)" ]; then
                 # LOCAL: the not-code names are left out, but a rename of the fix to or from a code path keeps both its names.
                 # LOCAL: A name is not code when the head's list says so. A name that list does not have (a file the head no
                 # LOCAL: longer has or changes) is split by the same rules, on NON_CODE_PATHS and its modes in the fix diff.
@@ -6894,10 +6900,11 @@ jobs:
           # and fail; its approval re-runs the failed jobs and this one passes.
           case "$EVENT_ACTION:$EVENT_LABEL" in
             # v5.21.0: the head's own events start its round too (once per head, the marker below).
-            ready_for_review:*|labeled:code-review|synchronize:*|opened:*|reopened:*) ;;
+            # LOCAL: needs-owner taken off starts one too, as in the codex job's guard.
+            ready_for_review:*|labeled:code-review|unlabeled:needs-owner|synchronize:*|opened:*|reopened:*) ;;
             # v5.20.2: the label that chose Claude starts no round itself; say so.
             labeled:review:claude) fail "reviewer set to Claude; add code-review or mark ready to start a round ($REVIEWER has not approved it; the review:claude label alone starts none, v5.18.0)" ;;
-            *) fail "$REVIEWER has not approved $EVENT_SHA, and this event starts no review round: push, mark the PR ready for review or add code-review" ;;
+            *) fail "$REVIEWER has not approved $EVENT_SHA, and this event starts no review round: push, mark the PR ready for review, add code-review or take needs-owner off" ;;
           esac
           jq -e '[.labels[]?.name] | index("task:in-progress") == null' <<<"$pr" >/dev/null ||
             fail "$REVIEWER has not approved $EVENT_SHA, and the PR is task:in-progress: its round starts when that label comes off"

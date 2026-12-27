@@ -17,7 +17,8 @@ the network.
      findings numbered and verbatim, the fix diff), the fix diff's files; a
      head that is missing or no ancestor -> a full round and a notice; no
      scope -> the prompt of v5.21.2. LOCAL: the not-code names are left out,
-     but a rename to or from a code path keeps both its names.
+     but a rename to or from a code path keeps both its names. So they are when
+     the head changes only code; with no split result every name stays.
   C. The scope filter and the verdict: an earlier finding fixed, not fixed,
      regressed, not answered; a finding in the fix diff; a finding outside it
      is follow-up and never changes the verdict; the incomplete rule holds.
@@ -256,12 +257,14 @@ def main():
 
         # LOCAL: the repository, base, head and lists are parameters; NOTES.md is a not-code file of the change.
         # LOCAL: listed is the guard's not-code list, which has the old name of a not-code rename too; env adds to the step's.
+        # LOCAL: split=False is a guard whose split gave no result: it leaves no list.
         def review_step(scope_head, findings=(one.rstrip(), two.rstrip()), nfiles_large=300, cwd=repo, base=base, head=head,
-                        files="a.go\nb.go\nc.go", notcode="NOTES.md", listed=None, env=None):
+                        files="a.go\nb.go\nc.go", notcode="NOTES.md", listed=None, env=None, split=True):
             subprocess.run(["rm", "-rf", str(work)], check=True)
             work.mkdir()
             (work / "deps.ok").write_text(""), (work / "deps.missing").write_text("")
-            (work / "notcode").write_text("".join(f"{n}\n" for n in (notcode.split("\n") if listed is None else listed) if n))
+            if split:
+                (work / "notcode").write_text("".join(f"{n}\n" for n in (notcode.split("\n") if listed is None else listed) if n))
             if scope_head:
                 (work / "scope.json").write_text(json.dumps({"head": scope_head, "round": 1, "findings": list(findings)}))
             h = f"""set -euo pipefail
@@ -461,7 +464,7 @@ printf 'FILES:%s' "$files"
         r = decide(doc(fixed, [finding("P1", "the revert removes the check a.go needs", "b.go", 1)]), fix=r["files"])
         check(r["event"] == "REQUEST_CHANGES" and "Follow-up" not in r["body"], f"C17 a P1 in the file put back to base: REQUEST_CHANGES ({r['event']})")
 
-        # LOCAL: ---- B18 to B23: a rename across the code boundary stays in scope, any other not-code file does not ----
+        # LOCAL: ---- B18 to B25: a rename across the code boundary stays in scope, any other not-code file does not ----
         r4 = root / "src4"
         r4.mkdir()
         git(r4, "init", "-q", "-b", "main")
@@ -485,7 +488,7 @@ printf 'FILES:%s' "$files"
         git(r4, "add", "-A"), git(r4, "commit", "-qm", "base")
         base4 = git(r4, "rev-parse", "HEAD")
 
-        def boundary(first, fix, notcode, old_names=(), env=None):
+        def boundary(first, fix, notcode, old_names=(), env=None, split=True):
             """A change of code.go, docs/guide.md and first(), then fix(): the review step, scoped to the fix."""
             git(r4, "checkout", "-q", "--detach", base4)
             add_line("code.go"), add_line("docs/guide.md"), first()
@@ -499,7 +502,7 @@ printf 'FILES:%s' "$files"
             if sorted(left) != sorted(notcode) or left == changed:
                 fatal(f"the test's not-code list {notcode} is not of the change {changed}")
             x = review_step(before, cwd=r4, base=base4, head=after, files="\n".join(n for n in changed if n not in notcode),
-                            notcode="\n".join(left), listed=[*left, *old_names], env=env)
+                            notcode="\n".join(left), listed=[*left, *old_names], env=env, split=split)
             x["names"] = sorted(n for n in (x["files"] or "").split("\n") if n)
             return x
 
@@ -537,6 +540,37 @@ printf 'FILES:%s' "$files"
                  ["docs/moved.md", "docs/new.md"], "B22 a split that fails makes no name not-code: both names of the rename are in scope")
         x = boundary(lambda: put("cmd/new.go"), lambda: move("cmd/new.go", "docs/two\nlines.md"), [guide, "docs/two\nlines.md"])
         check(x["rc"] != 0 and newline in x["log"] and x["files"] is None, f"B23 a rename to a name that holds a newline stops the step ({x['rc']} {x['files']!r} {x['log'][-300:]})")
+
+        # LOCAL: the head changes only code, so its not-code list is empty: boundary() edits docs/guide.md, and each fix puts it back to base.
+        def back(*names):
+            git(r4, "checkout", "-q", base4, "--", *names)
+
+        in_scope(boundary(nothing, lambda: (back(guide), add_line("code.go")), []),
+                 ["code.go"], "B24a the head changes only code, the fix puts a document back to base and edits a code file: only the code file is in scope")
+        in_scope(boundary(nothing, lambda: back(guide), []), [], "B24b ... the fix only puts a document back: nothing is in scope")
+        in_scope(boundary(lambda: add_line("cmd/tool.go"), lambda: back(guide, "cmd/tool.go"), []),
+                 ["cmd/tool.go"], "B24c ... the fix puts a code file back to base too: that file stays in scope")
+        in_scope(boundary(nothing, lambda: (back(guide), add_line("code.go")), [], split=False),
+                 ["code.go", guide], "B24d ... the head has no split result: every name is in scope")
+        in_scope(boundary(nothing, lambda: (back(guide), add_line("code.go")), [], env={"NOT_CODE_SH": "cr_split() { return 1; }"}),
+                 ["code.go", guide], "B24e ... the split of the unlisted names fails: every name is in scope")
+
+        # LOCAL: the guard's lines that write the head's not-code list.
+        g_list = dedent(once(r"\n(          \[ -n \"\$CODEX_DEEP_MODEL\" \][^\n]*\n.*?\n          fi\n)", guard, "the guard's not-code list"))
+
+        def head_list(changed, split):
+            w = root / "lwork"
+            subprocess.run(["rm", "-rf", str(w)], check=True)
+            w.mkdir()
+            rc, o = bash(f"set -euo pipefail\nWORK=$1; changed=$2; CODEX_DEEP_MODEL=m; HDR=/dev/null\ndie() {{ echo \"DIE: $*\"; exit 7; }}\n{g_list}",
+                         [w, changed], {"SPLIT": json.dumps(split), "NOT_CODE_SH": "cr_split() { printf '%s\\n' \"$SPLIT\"; }\n"
+                                        "cr_not_code_re() { :; }\ncr_facts() { echo null; }\ncr_gen_re() { :; }\n"})
+            return rc, (w / "notcode").read_text() if (w / "notcode").exists() else None, o
+        for changed, split, want, what in (("null", None, None, "the changed files are not read: the guard leaves no list"),
+                                           ('[{"filename": "a.go"}]', {"code": [{"filename": "a.go"}], "not": []}, "", "every changed file is code: an empty list"),
+                                           ('[{"filename": "x.md"}]', {"code": [], "not": ["x.md"]}, "x.md\n", "a document changed: the list has it")):
+            rc, got, o = head_list(changed, split)
+            check(rc == 0 and got == want, f"B25 {what} ({rc} {got!r} {o[-200:]})")
 
         # ---- N: the next round reads a scoped verdict ---------------------------
         r = decide(doc("EARLIER 1: NOT FIXED - no\nEARLIER 2: FIXED", [finding("P1", "[earlier 1] a blocker", "a.go", 7), out_p0, finding("P1", "new in the fix", "a.go", 2)]))

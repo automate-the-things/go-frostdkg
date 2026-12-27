@@ -29,6 +29,10 @@ Nothing reaches the network and no model runs.
      pending one too.
   J. LOCAL: the title and description a reviewer reads are the first 32768
      bytes; a long description does not fail the step, a failed jq does.
+  K. LOCAL: needs-owner taken off starts a round on both routes; any other
+     label taken off, or needs-owner added, starts none.
+  L. LOCAL: the two no-code approvals of the guard, a trusted head's and a
+     dependency update's, wait for CI Gate alike, and on-ci re-runs both.
   W. Wiring: the versions, the changelog, the README rows, Docs Gate, and
      cr_split takes this suite as a template suite.
 
@@ -571,6 +575,64 @@ for who, script, name, read in (("claude", CUT_CL, "data/pr.md", lambda b: b), (
         check(set(tree) == {name}, f"J2 {who}: ... and no other file is left", sorted(tree))
     rc, out, tree = described(script, "x", jq_fails=True)
     check(rc != 0, f"J3 {who}: a jq that fails fails the step", f"({rc} {out!r})")
+
+# ---- K ---- LOCAL: needs-owner taken off starts a round -------------------
+ROUND = {"codex": once(r"\n(case \"\$\{EVENT_ACTION\}:\$\{EVENT_LABEL\}\" in\n *ready_for_review:.*?\nesac\n)", guard, "the guard's round-start case"),
+         "Claude": once(r"\n(case \"\$EVENT_ACTION:\$EVENT_LABEL\" in\n.*?\nesac\n)", nrun, "the routing job's round-start case")}
+for route, case in ROUND.items():
+    for act, lb, starts in (("unlabeled", "needs-owner", True), ("labeled", "code-review", True), ("synchronize", "", True),
+                            ("unlabeled", "code-review", False), ("unlabeled", "task:ready", False), ("labeled", "needs-owner", False)):
+        with tempfile.TemporaryDirectory() as d:
+            rc, out = bash('set -euo pipefail\nfail() { echo "FAIL: $*"; exit 3; }\n' + case + "echo ROUND-STARTS\n",
+                           {"EVENT_ACTION": act, "EVENT_LABEL": lb, "REVIEWER": "r", "EVENT_SHA": H, "GITHUB_OUTPUT": f"{d}/out"}, d)
+            skip = pathlib.Path(d, "out").read_text() if pathlib.Path(d, "out").exists() else ""
+        ok = (rc == 0 and out == "ROUND-STARTS\n" and skip == "") if starts else (
+            "ROUND-STARTS" not in out and "needs-owner" in out and (rc, skip) == ((0, "skip=not-ready\n") if route == "codex" else (3, "")))
+        check(ok, f"K1 the {route} route: {act} {lb or '(no label)'} starts {'a' if starts else 'no'} round", f"({rc} {skip!r} {out[-300:]!r})")
+check(ran("unlabeled", "needs-owner") == {"review": REQUIRED}, "K2 needs-owner taken off runs the codex job", ran("unlabeled", "needs-owner"))
+nif = expr("norunner", "if")
+check("route == 'claude'" in nif and "github.event.action" not in nif, "K3 the routing job runs on every event of the Claude route", nif)
+
+# ---- L ---- LOCAL: both no-code approvals wait for CI Gate -----------------
+NOCODE = once(r"\nowner_hold \"\$\(jq -c [^\n]*\n(.*?)\nlabels=\$\(jq -c ", guard, "the guard's no-code approvals")
+TRUSTED = once(r"\n  TRUSTED_PR: '([^\n]*)'\n", SRC, "TRUSTED_PR")
+BOT = once(r"\n  DEPENDENCY_BOT: '([^\n]*)'\n", SRC, "DEPENDENCY_BOT")
+
+
+def nocode(kind, status, conclusion, code=200, gate="", forge="github"):
+    """The guard's lines for a no-code head: (rc, its outputs, the calls, the header file is left, the log)."""
+    runs = [{"id": 1, "name": "CI Gate", "status": status, "conclusion": conclusion, "app": {"slug": "github-actions"}}] if status else []
+    pr = {"user": {"login": BOT if kind == "deps" else "dev"}, "head": {"repo": {"full_name": "o/r"}}, "base": {"repo": {"full_name": "o/r"}}}
+    with tempfile.TemporaryDirectory() as d:
+        stub = curl_stub(d, [["GET", rf"/commits/{H}/check-runs\?check_name=CI%20Gate&", code, {"check_runs": runs}]])
+        rc, out = bash("set -euo pipefail\nshopt -s inherit_errexit\numask 077\n" + 'die() { echo "::error::$*"; exit 1; }\n' + cgs + fn(guard, "designed_exit")
+                       + NOCODE + "\necho PAST-THE-APPROVALS\n",
+                       {"FORGE": forge, "WORK": d, "EVENT_SHA": H, "GITHUB_OUTPUT": f"{d}/out", "REPO_API": "https://api.github.com/repos/o/r",
+                        "ACTIONS_TOKEN": "tok-l", "STUB_DIR": d, "REVIEW_GATE": gate, "TRUSTED_PR": TRUSTED, "TRUSTED_AUTHORS": "^dev$",
+                        "DEPENDENCY_BOT": BOT, "CODE": "true" if kind == "deps" else "false", "DEPS": "true" if kind == "deps" else "",
+                        "pr": json.dumps(pr)}, stub)
+        o = pathlib.Path(d, "out")
+        return rc, o.read_text() if o.exists() else "", calls(d), pathlib.Path(d, "gha.hdr").exists(), out
+
+
+APPROVED = {"deps": "requested=true\nnocode=true\ndeps=true\n", "trusted": "requested=true\nnocode=true\n"}
+for kind, name in (("deps", "a dependency update"), ("trusted", "a trusted no-code head")):
+    for what, st, con in (("pending", "in_progress", None), ("failed", "completed", "failure"), ("missing", None, None)):
+        for gate, want_rc, again in (("", 1, FAILED), ("status", 0, WHOLE)):
+            rc, outs, cs, left, out = nocode(kind, st, con, gate=gate)
+            check(rc == want_rc and outs == "requested=true\nskip=ci-pending\n" and "[ci-gate]" in out and len(cs) == 1 and not left,
+                  f"L1 {name}, CI Gate {what}, REVIEW_GATE={gate or 'unset'}: no approval, skip=ci-pending", f"({rc} {outs!r} {len(cs)} {left} {out[-300:]!r})")
+            ann = [l.split("::", 2)[2] for l in out.splitlines() if l.startswith(("::error::", "::notice::"))]
+            end = "success" if rc == 0 else "failure"
+            _, got, log = on_ci([jb(83, end, (GUARD, end), (GATE, "skipped"))], {83: ann})
+            check(got == [again], f"L2 ... on-ci starts it again when CI is green ({what}, REVIEW_GATE={gate or 'unset'})", f"({got} {ann} {log[-300:]!r})")
+    rc, outs, cs, left, out = nocode(kind, "completed", "success")
+    check(rc == 0 and outs == APPROVED[kind] and len(cs) == 1 and cs[0]["hdr"] == "Authorization: Bearer tok-l\n" and cs[0]["mode"] == "0o600" and not left,
+          f"L3 {name}, CI Gate green: approved, its outputs as before", f"({rc} {outs!r} {len(cs)} {left} {out[-300:]!r})")
+    rc, outs, cs, left, out = nocode(kind, "completed", "success", code=500)
+    check(rc == 1 and outs == "" and f"cannot read CI Gate on {H}" in out, f"L4 {name}, CI Gate cannot be read: the step stops", f"({rc} {outs!r} {out[-300:]!r})")
+rc, outs, cs, left, out = nocode("trusted", None, None, forge="gitea")
+check(rc == 0 and outs == APPROVED["trusted"] and cs == [], "L5 Gitea: a trusted no-code head reads no CI Gate, as before", f"({rc} {outs!r} {len(cs)} {out[-300:]!r})")
 
 # ---- W -------------------------------------------------------------------
 ver = lambda name, src: tuple(int(x) for x in once(r"^# " + name + r"-template: v(\d+)\.(\d+)\.(\d+) ", src, f"{name}'s version"))
